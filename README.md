@@ -10,6 +10,7 @@ Replaces all of the following with dof-alternative:
 - `defsrc`
 - `deflocal*`
 - `deflayer`
+- `deflayermap`
 - `defalias`
 - `defaliasenvcond`
 - `defvar`
@@ -19,5 +20,8 @@ Replaces all of the following with dof-alternative:
 - `defoverrides`
 - `deftemplate`
 - `defzippy*`
+- `defhands`
+- `definputdevices`
+- `defgamepad`
 
 Learn about kanata [here](https://github.com/drdilyor/doffed-kanata)
