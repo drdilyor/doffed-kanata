@@ -67,5 +67,77 @@ fn sim_switch_trans_not_top_layer() {
         "d:b t:20 d:a t:10 u:a t:100 d:a t:10 u:a t:100",
     )
     .to_ascii();
-    assert_eq!("t:21ms dn:B t:9ms up:B t:101ms dn:B t:9ms up:B", result);
+    assert_eq!("t:20ms dn:B t:10ms up:B t:100ms dn:B t:10ms up:B", result);
+}
+
+#[test]
+fn sim_switch_not_logic() {
+    let result = simulate(
+        "
+        (dofsrc a)
+        (doflayer base
+          (switch
+            ((or (not (or b)) b)) x break
+            () y break))
+        ",
+        "d:a t:10 u:a t:10",
+    )
+    .to_ascii();
+    assert_eq!("dn:X t:10ms up:X", result);
+    let result = simulate(
+        "
+        (dofsrc a)
+        (doflayer base
+          (switch
+            ((or (not b) b)) x break
+            () y break))
+        ",
+        "d:a t:10 u:a t:10",
+    )
+    .to_ascii();
+    assert_eq!("dn:X t:10ms up:X", result);
+}
+
+/// The configuration guide recommends naming device IDs with `dofvar`, so `dofinputdevices` has
+/// to resolve variables the same way `device-history` does.
+#[test]
+fn dofinputdevices_accepts_variables() {
+    let result = simulate(
+        r#"(dofvar
+             id-internal 1
+             kbd-name "Apple Internal Keyboard"
+           )
+           (dofinputdevices
+             $id-internal ((name $kbd-name))
+           )
+           (dofsrc a)
+           (doflayer base
+             (switch ((device-history $id-internal 1)) x break () a break))"#,
+        "d:a t:10 u:a t:10",
+    )
+    .to_ascii();
+    assert_eq!("dn:A t:10ms up:A", result);
+}
+
+#[test]
+fn switch_input_does_not_match_released_oneshot() {
+    let result = simulate(
+        "
+        (dofsrc a b c)
+        (doflayer l
+          (one-shot 200 nop0)
+          (switch
+            ((input real a)) b break
+            ((input real c)) d break
+            () c break
+          )
+          (one-shot 200 (layer-while-held l2))
+        )
+        (doflayermap l2)
+        ",
+        "d:a t:50 u:a t:50 d:b t:50 u:b t:50 \n\
+         d:c t:50 u:c t:50 d:b t:50 u:b t:50",
+    )
+    .to_ascii();
+    assert_eq!("t:100ms dn:C t:50ms up:C t:150ms dn:C t:50ms up:C", result);
 }

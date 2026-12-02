@@ -1,0 +1,9 @@
+(dofsrc a b c d e)
+(doflayer base
+  (zippy-change-config)
+  (zippy-change-config smart-space none)
+  (zippy-change-config dictionary test2.zch)
+  (zippy-change-config dictionary ./test2.zch smart-space full)
+  (zippy-change-config output-character-mappings (! S-1))
+)
+(dofzippy test.zch smart-space add-space-only)

@@ -1,24 +1,24 @@
 [workspace]
 members = [
-    "./",
-    "parser",
-    "keyberon",
-    "example_tcp_client",
-    "tcp_protocol",
-    "windows_key_tester",
-    "simulated_input",
-    "simulated_passthru",
+	"./",
+	"parser",
+	"keyberon",
+	"example_tcp_client",
+	"tcp_protocol",
+	"windows_key_tester",
+	"simulated_input",
+	"simulated_passthru",
+	"wasm",
 ]
 exclude = [
-    "interception",
-    "key-sort-add",
-    "wasm",
+	"interception",
+	"key-sort-add",
 ]
 resolver = "2"
 
 [package]
 name = "kanata"
-version = "1.10.1"
+version = "1.13.0-prerelease-2"
 authors = ["jtroo <j.andreitabs@gmail.com>"]
 description = "Multi-layer keyboard customization"
 keywords = ["keyboard", "layout", "remapping"]
@@ -33,6 +33,7 @@ default-run = "kanata"
 [lib]
 name = "kanata_state_machine"
 path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
 
 [[bin]]
 name = "kanata"
@@ -51,23 +52,36 @@ radix_trie = "0.2"
 rustc-hash = "1.1.0"
 simplelog = "0.12.0"
 serde_json = { version = "1", features = ["std"], default-features = false, optional = true }
-time = "0.3.36"
+time = "0.3.47"
 web-time = "1.1.0"
 
-kanata-keyberon = { path = "keyberon", version = "0.1105.0" }
-kanata-parser =   { path = "parser", version = "0.1105.0" }
-kanata-tcp-protocol = { path = "tcp_protocol", version = "0.1105.0" }
+kanata-keyberon = { path = "keyberon", version = "1.1130.0" }
+kanata-parser =   { path = "parser", version = "1.1130.0" }
+kanata-tcp-protocol = { path = "tcp_protocol", version = "1.1130.0" }
+
+# Controller input. One crate covers evdev, IOKit and XInput, which is why
+# src/gamepad has no per-OS branches at all.
+#
+# `xinput` is selected over gilrs's default Windows.Gaming.Input backend on
+# purpose: WGI only delivers input to the focused window, which is unusable for
+# a background daemon, while XInput has no such restriction. The tradeoff is
+# that XInput sees only XUSB-compatible pads; DirectInput-only devices need the
+# Raw Input backend noted as follow-up work in docs/config.adoc. The feature is
+# inert on Linux and macOS, but gilrs-core fails to build with neither backend
+# feature selected on any platform, so it is set unconditionally.
+gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-arboard = "3.4"
+arboard = { version = "3.4", features = ["wayland-data-control"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-karabiner-driverkit = "0.2.0"
+karabiner-driverkit = "0.4.0"
 objc = "0.2.7"
-core-graphics = "0.24.0"
+core-graphics = "0.25.0"
 open = { version = "5", optional = true }
 libc = "0.2"
 os_pipe = "1.2.1"
+core-foundation = "0.10.1"
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 evdev = "0.13.0"
@@ -122,7 +136,7 @@ regex = { version = "1.10.4", optional = true }
 [features]
 default = ["tcp_server","win_sendinput_send_scancodes", "zippychord"]
 perf_logging = []
-tcp_server = ["dep:serde_json"]
+tcp_server = ["dep:serde_json", "kanata-keyberon/tap_hold_tracker"]
 win_sendinput_send_scancodes = ["kanata-parser/win_sendinput_send_scancodes"]
 win_llhook_read_scancodes = ["kanata-parser/win_llhook_read_scancodes"]
 winiov2 = ["win_llhook_read_scancodes","win_sendinput_send_scancodes"]
@@ -142,7 +156,6 @@ gui = ["win_manifest","kanata-parser/gui",
   "native-windows-gui/tray-notification","native-windows-gui/message-window","native-windows-gui/menu","native-windows-gui/cursor","native-windows-gui/high-dpi","native-windows-gui/embed-resource","native-windows-gui/image-decoder","native-windows-gui/notice","native-windows-gui/animation-timer",
 ]
 zippychord = ["kanata-parser/zippychord"]
-
 [profile.release]
 opt-level = "z"
 lto = "fat"

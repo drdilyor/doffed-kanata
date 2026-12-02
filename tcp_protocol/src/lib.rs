@@ -6,6 +6,19 @@
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
+pub const LAYER_CHANGE: &str = "LayerChange";
+pub const HOLD_ACTIVATED: &str = "HoldActivated";
+pub const TAP_ACTIVATED: &str = "TapActivated";
+pub const MESSAGE_PUSH: &str = "MessagePush";
+pub const CONFIG_FILE_RELOAD: &str = "ConfigFileReload";
+pub const VALID_SUBSCRIBE_OPTIONS: [&str; 5] = [
+    LAYER_CHANGE,
+    HOLD_ACTIVATED,
+    TAP_ACTIVATED,
+    MESSAGE_PUSH,
+    CONFIG_FILE_RELOAD,
+];
+
 /// Messages sent from the server to connected clients.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ServerMessage {
@@ -13,6 +26,9 @@ pub enum ServerMessage {
         new: String,
     },
     LayerNames {
+        names: Vec<String>,
+    },
+    FakeKeyNames {
         names: Vec<String>,
     },
     CurrentLayerInfo {
@@ -45,6 +61,22 @@ pub enum ServerMessage {
         #[serde(skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
     },
+    /// Sent when a tap-hold key transitions to hold state.
+    /// The `key` field is the physical key name (e.g., `"caps"`, `"a"`).
+    HoldActivated {
+        key: String,
+    },
+    /// Sent when a tap-hold key triggers its tap action.
+    /// The `key` field is the physical key name (e.g., `"caps"`, `"a"`).
+    TapActivated {
+        key: String,
+    },
+}
+
+/// Returns true if the subscribe option logs user typing over TCP
+/// and returns false otherwise.
+pub fn subscribe_option_is_keylogging(opt: &str) -> bool {
+    matches!(opt, TAP_ACTIVATED | HOLD_ACTIVATED)
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -73,10 +105,12 @@ impl ServerMessage {
 /// Messages sent from clients to the server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientMessage {
+    Subscribe(Vec<String>),
     ChangeLayer {
         new: String,
     },
     RequestLayerNames {},
+    RequestFakeKeyNames {},
     RequestCurrentLayerInfo {},
     RequestCurrentLayerName {},
     ActOnFakeKey {
@@ -212,5 +246,75 @@ mod tests {
 
         let json = r#"{"ActOnFakeKey":{"name":"test","action":"Tap"}}"#;
         let _msg: ClientMessage = serde_json::from_str(json).unwrap();
+    }
+
+    #[test]
+    fn test_request_fake_key_names() {
+        let json = r#"{"RequestFakeKeyNames":{}}"#;
+        let msg: ClientMessage = serde_json::from_str(json).unwrap();
+        assert!(matches!(msg, ClientMessage::RequestFakeKeyNames {}));
+    }
+
+    #[test]
+    fn test_fake_key_names_response() {
+        let msg = ServerMessage::FakeKeyNames {
+            names: vec!["email-sig".to_string(), "nav-mode".to_string()],
+        };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(
+            json,
+            r#"{"FakeKeyNames":{"names":["email-sig","nav-mode"]}}"#
+        );
+
+        // Round-trip
+        let parsed: ServerMessage = serde_json::from_str(&json).unwrap();
+        match parsed {
+            ServerMessage::FakeKeyNames { names } => {
+                assert_eq!(names, vec!["email-sig", "nav-mode"]);
+            }
+            _ => panic!("Expected FakeKeyNames"),
+        }
+    }
+
+    #[test]
+    fn test_fake_key_names_empty() {
+        let msg = ServerMessage::FakeKeyNames { names: vec![] };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(json, r#"{"FakeKeyNames":{"names":[]}}"#);
+    }
+
+    #[test]
+    fn test_hold_activated_json_format() {
+        let msg = ServerMessage::HoldActivated {
+            key: "caps".to_string(),
+        };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(json, r#"{"HoldActivated":{"key":"caps"}}"#);
+    }
+
+    #[test]
+    fn test_tap_activated_json_format() {
+        let msg = ServerMessage::TapActivated {
+            key: "a".to_string(),
+        };
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(json, r#"{"TapActivated":{"key":"a"}}"#);
+    }
+
+    #[test]
+    fn test_subscribe_json_format() {
+        let msg =
+            ClientMessage::Subscribe(vec![LAYER_CHANGE.to_string(), HOLD_ACTIVATED.to_string()]);
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(json, r#"{"Subscribe":["LayerChange","HoldActivated"]}"#);
+        match serde_json::from_str(&json).unwrap() {
+            ClientMessage::Subscribe(options) => {
+                assert_eq!(
+                    options,
+                    vec![LAYER_CHANGE.to_string(), HOLD_ACTIVATED.to_string()]
+                );
+            }
+            _ => panic!("Expected Subscribe"),
+        }
     }
 }

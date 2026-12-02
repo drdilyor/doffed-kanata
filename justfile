@@ -31,7 +31,8 @@ sha256sums output_dir:
   cd {{output_dir}}; sha256sum * > sha256sums
 
 test:
-  cargo test -p kanata -p kanata-parser -p kanata-keyberon -- --nocapture
+  cargo fmt --all --check
+  cargo test -p kanata -p kanata-parser -p kanata-keyberon -p kanata-wasm -p kanata-tcp-protocol -- --nocapture
   cargo test --features=simulated_output sim_tests
   cargo test --features=simulated_output -- must_be_single_threaded --ignored --test-threads=1
   cargo clippy --all
@@ -60,6 +61,10 @@ ahkf:
 change_subcrate_versions version:
   sed -i 's/^version = ".*"$/version = "{{version}}"/' parser/Cargo.toml tcp_protocol/Cargo.toml keyberon/Cargo.toml
   sed -i 's/^\(#\? \?kanata-\(keyberon\|parser\|tcp-protocol\).*version\) = "[0-9.]*"/\1 = "{{version}}"/' Cargo.toml parser/Cargo.toml
+
+change_subcrate_versions_pwsh version:
+  $files = "parser/Cargo.toml", "tcp_protocol/Cargo.toml", "keyberon/Cargo.toml"; foreach ($f in $files) { (Get-Content $f) -replace '^version = ".*"$', 'version = "{{version}}"' | Set-Content $f }
+  $files = "Cargo.toml", "parser/Cargo.toml"; $pattern = '^(#?\s?kanata-(keyberon|parser|tcp-protocol).*version) = "[0-9.]*"'; $replacement = '$1 = "{{version}}"'; foreach ($f in $files) { (Get-Content $f) -replace $pattern, $replacement | Set-Content $f }
 
 cov:
   cargo llvm-cov clean --workspace
@@ -91,7 +96,7 @@ wasm_pack output_dir:
 wasm-build output_dir:
   cd wasm; echo "*" > pkg/.gitignore
   cd wasm; cargo build --lib --release --target wasm32-unknown-unknown
-  cd wasm; wasm-bindgen target/wasm32-unknown-unknown/release/kanata_wasm.wasm --out-dir pkg --typescript --target web
+  cd wasm; wasm-bindgen ../target/wasm32-unknown-unknown/release/kanata_wasm.wasm --out-dir pkg --typescript --target web
   wasm-opt wasm/pkg/kanata_wasm_bg.wasm -o wasm/pkg/kanata_wasm.wasm-opt.wasm -Oz
   rm wasm/pkg/kanata_wasm_bg.wasm
   mv wasm/pkg/kanata_wasm.wasm-opt.wasm wasm/pkg/kanata_wasm_bg.wasm

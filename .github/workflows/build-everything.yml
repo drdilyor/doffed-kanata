@@ -1,8 +1,10 @@
 name: build-everything
 
-on:
-  workflow_dispatch:
-    branches: [ "main" ]
+on: workflow_dispatch
+
+permissions:
+  actions: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always

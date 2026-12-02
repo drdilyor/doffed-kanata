@@ -88,5 +88,14 @@ and explicitly map keys in `dofsrc` instead
 
 == MacOS
 
-* Only left, right, and middle mouse buttons are implemented for clicking
-* Mouse input processing is not implemented, e.g. putting `mlft` into `dofsrc` does nothing
+* Keyboard and mouse input processing requires the Input Monitoring permission in
+  System Settings > Privacy & Security. On first startup kanata asks macOS to
+  register itself under that pane so there is something to toggle on; if the
+  permission has already been denied, kanata exits early with a message pointing
+  you to the same setting instead of failing deeper in the driver stack.
+* In order to send mouse events/movements, it may be necessary to also add the kanata binary in
+  `System Settings > Privacy & Security > Accessibility` (discussed in https://github.com/jtroo/kanata/issues/1574[issue #1574]).
+* Once the mouse event tap is installed (on startup or via live-reload), it
+  continues running for the lifetime of the process. Removing all mouse keys
+  from `dofsrc` then live-reloading does not stop the tap thread, though it
+  becomes a no-op pass-through.

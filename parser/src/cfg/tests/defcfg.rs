@@ -121,3 +121,224 @@ fn non_applicable_os_deflocalkeys_always_succeeds_parsing() {
         .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
         .expect("passes");
 }
+
+#[test]
+fn tap_hold_require_prior_idle_parses_valid_value() {
+    let source = "
+(dofcfg tap-hold-require-prior-idle 150)
+(dofsrc a)
+(doflayer base a)
+";
+    let cfg = parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+    assert_eq!(cfg.options.tap_hold_require_prior_idle, 150);
+}
+
+#[test]
+fn tap_hold_require_prior_idle_allows_zero() {
+    let source = "
+(dofcfg tap-hold-require-prior-idle 0)
+(dofsrc a)
+(doflayer base a)
+";
+    let cfg = parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+    assert_eq!(cfg.options.tap_hold_require_prior_idle, 0);
+}
+
+#[test]
+fn tap_hold_require_prior_idle_rejects_non_numeric() {
+    let source = "
+(dofcfg tap-hold-require-prior-idle nope)
+(dofsrc a)
+(doflayer base a)
+";
+    parse_cfg(source)
+        .map(|_| ())
+        //.map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect_err("fails");
+}
+
+#[test]
+fn per_action_require_prior_idle_parses() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold 200 200 a lctl (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_zero_parses() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold 200 200 a lctl (require-prior-idle 0)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_rejects_non_numeric() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold 200 200 a lctl (require-prior-idle nope)))
+";
+    parse_cfg(source).map(|_| ()).expect_err("fails");
+}
+
+#[test]
+fn per_action_require_prior_idle_rejects_unknown_option() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold 200 200 a lctl (unknown-option 100)))
+";
+    parse_cfg(source).map(|_| ()).expect_err("fails");
+}
+
+#[test]
+fn per_action_require_prior_idle_rejects_duplicate() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold 200 200 a lctl (require-prior-idle 100) (require-prior-idle 50)))
+";
+    parse_cfg(source).map(|_| ()).expect_err("fails");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_press() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold-press 200 200 a lctl (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_release() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold-release 200 200 a lctl (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_release_timeout() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold-release-timeout 200 200 a lctl lalt (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_press_timeout() {
+    let source = "
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold-press-timeout 200 200 a lctl lalt (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_release_keys() {
+    let source = "
+(dofsrc a b)
+(doflayer base @a b)
+(dofalias a (tap-hold-release-keys 200 200 a lctl (b) (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_except_keys() {
+    let source = "
+(dofsrc a b)
+(doflayer base @a b)
+(dofalias a (tap-hold-except-keys 200 200 a lctl (b) (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_opposite_hand() {
+    let source = "
+(dofhands (left a s d f g) (right h j k l ;))
+(dofsrc a)
+(doflayer base @a)
+(dofalias a (tap-hold-opposite-hand 200 a lctl (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn per_action_require_prior_idle_on_tap_hold_release_tap_keys_release() {
+    let source = "
+(dofsrc a b c)
+(doflayer base @a b c)
+(dofalias a (tap-hold-release-tap-keys-release 200 200 a lctl (b) (c) (require-prior-idle 100)))
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+}
+
+#[test]
+fn gamepad_controls_are_never_swept_in() {
+    // A controller is a separate device the user opts into with dofsrc, so
+    // `process-unmapped-keys` must claim only the controls dofsrc names.
+    let source = "
+(dofcfg process-unmapped-keys yes)
+(dofgamepad)
+(dofsrc pad-a)
+(doflayer base x)
+";
+    let cfg = parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("passes");
+    let claimed: Vec<_> = cfg
+        .mapped_keys
+        .iter()
+        .filter(|osc| osc.is_gamepad_code())
+        .collect();
+    assert_eq!(claimed, vec![&OsCode::PAD_SOUTH], "swept in {claimed:?}");
+
+    // The mechanism that makes that true: no synthetic code decodes as an OS
+    // scancode, on any platform mapping. A future table that broke this would
+    // put every controller control into every dofsrc.
+    for code in OsCode::PAD_SOUTH as u16..OsCode::OSCODE_MAX as u16 {
+        assert!(
+            OsCode::from_u16(code).is_none(),
+            "{code} decodes as an OS scancode"
+        );
+    }
+}

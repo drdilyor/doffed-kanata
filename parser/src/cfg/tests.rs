@@ -7,6 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 
 mod ambiguous;
 mod dofcfg;
+mod dofgamepad;
+mod dofhands;
 mod device_detect;
 mod environment;
 mod macros;
@@ -29,7 +31,7 @@ fn init_log() {
             LevelFilter::Error,
             log_cfg.build(),
             TerminalMode::Stderr,
-            ColorChoice::AlwaysAnsi,
+            ColorChoice::Auto,
         )])
         .expect("logger can init");
     });
@@ -69,11 +71,102 @@ fn parse_cfg(cfg: &str) -> Result<IntermediateCfg> {
 }
 
 #[test]
+fn dofinputdevices_trims_quoted_matcher_values() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    // Quoted names must lose syntax quotes; the hash case also verifies quoted
+    // hex parsing.
+    let cfg = new_from_str(
+        r#"(dofcfg)
+            (dofsrc a)
+            (doflayer base a)
+            (dofinputdevices
+              1 ((name "Apple Internal Keyboard / Trackpad"))
+              2 ((name "silakka54") (vendor_id 0xFEED) (product_id 0x1212))
+              3 ((hash "E328037D977386DE")))"#,
+        HashMap::default(),
+    )
+    .expect("quoted device matchers should parse");
+    let devices = cfg
+        .input_devices
+        .expect("dofinputdevices should be retained");
+    assert_eq!(
+        devices[0].1.name.as_deref(),
+        Some("Apple Internal Keyboard / Trackpad")
+    );
+    assert_eq!(devices[1].1.name.as_deref(), Some("silakka54"));
+    assert_eq!(devices[1].1.vendor_id, Some(0xFEED));
+    assert_eq!(devices[1].1.product_id, Some(0x1212));
+    assert_eq!(devices[2].1.hash.as_deref(), Some("e328037d977386de"));
+}
+
+#[test]
 fn sizeof_action_is_two_usizes() {
     assert_eq!(
         std::mem::size_of::<KanataAction>(),
         std::mem::size_of::<usize>() * 2
     );
+}
+
+#[test]
+fn emits_mouse_buttons_detects_in_layer_actions() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    // A mouse button output (`mlft`/`mrgt`/… and `-tap` forms) should flip the
+    // flag, plain or nested inside another action, including inside a macro
+    // (stored as a Sequence, which the flag catches at parse time).
+    for (name, action) in [
+        ("plain", "mlft"),
+        ("tap-variant", "mltp"),
+        ("multi", "(multi a mlft)"),
+        ("tap-hold", "(tap-hold 200 200 a mlft)"),
+        ("fork", "(fork a mmid (lctl))"),
+        ("macro", "(macro mlft)"),
+    ] {
+        let src = format!("(dofsrc a)\n(doflayer base {action})");
+        let cfg = new_from_str(&src, HashMap::default())
+            .unwrap_or_else(|e| panic!("{name} config should parse: {e:?}"));
+        assert!(
+            cfg.emits_mouse_buttons,
+            "{name}: expected emits_mouse_buttons = true"
+        );
+    }
+}
+
+#[test]
+fn emits_mouse_buttons_detects_outside_layers() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    // The mouse button lives only in a virtual key, not on any layer key.
+    let vkey = "(dofsrc a)\n(doflayer base (on-press-fakekey mymouse press))\n\
+                (defvirtualkeys mymouse mlft)";
+    // The mouse button lives only in an alias used solely as the on-load action.
+    let on_load = "(dofcfg alias-to-trigger-on-load startmouse)\n(dofsrc a)\n\
+                   (doflayer base a)\n(dofalias startmouse mlft)";
+    for (name, src) in [("virtual-key", vkey), ("on-load-alias", on_load)] {
+        let cfg = new_from_str(src, HashMap::default())
+            .unwrap_or_else(|e| panic!("{name} config should parse: {e:?}"));
+        assert!(
+            cfg.emits_mouse_buttons,
+            "{name}: expected emits_mouse_buttons = true"
+        );
+    }
+}
+
+#[test]
+fn emits_mouse_buttons_false_without_mouse_button_output() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    // Plain keys, mouse *wheel* and mouse *movement* are not mouse buttons.
+    for (name, action) in [
+        ("plain-key", "b"),
+        ("mwheel", "(mwheel-up 50 120)"),
+        ("movemouse", "(movemouse-up 1 1)"),
+    ] {
+        let src = format!("(dofsrc a)\n(doflayer base {action})");
+        let cfg = new_from_str(&src, HashMap::default())
+            .unwrap_or_else(|e| panic!("{name} config should parse: {e:?}"));
+        assert!(
+            !cfg.emits_mouse_buttons,
+            "{name}: expected emits_mouse_buttons = false"
+        );
+    }
 }
 
 #[test]
@@ -335,6 +428,99 @@ fn parse_zippychord_file() {
 }
 
 #[test]
+#[cfg(feature = "zippychord")]
+fn reject_invalid_zippy_output_mapping_arity() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    let zippy_file: HashMap<String, String> = [("zippy.txt".to_owned(), "ab\tab".to_owned())]
+        .into_iter()
+        .collect();
+
+    for mapping in ["(no-erase)", "(no-erase a b)", "(single-output)"] {
+        let cfg = format!(
+            "(dofsrc)\n(doflayer base)\n(dofzippy zippy.txt output-character-mappings (a {mapping}))"
+        );
+        assert!(new_from_str(&cfg, zippy_file.clone()).is_err());
+    }
+}
+
+#[test]
+#[cfg(feature = "zippychord")]
+fn zippy_change_config_validated_at_parse() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    let zippy_file: HashMap<String, String> = [("zippy.txt".to_owned(), "ab\tab".to_owned())]
+        .into_iter()
+        .collect();
+    let cfg = |dofzippy: &str, action: &str| {
+        format!("(dofsrc a)\n(doflayer base (zippy-change-config {action}))\n{dofzippy}")
+    };
+
+    new_from_str(
+        &cfg(
+            "(dofzippy zippy.txt smart-space full)",
+            "dictionary zippy.txt smart-space none idle-reactivate-time 100",
+        ),
+        zippy_file.clone(),
+    )
+    .unwrap();
+    for (dofzippy, action) in [
+        ("", "smart-space full"),
+        ("(dofzippy zippy.txt)", "unknown-option 1"),
+        ("(dofzippy zippy.txt)", "smart-space bogus"),
+        ("(dofzippy zippy.txt)", "smart-space full smart-space none"),
+        (
+            "(dofzippy zippy.txt)",
+            "dictionary zippy.txt dictionary zippy.txt",
+        ),
+        ("(dofzippy zippy.txt)", "smart-space"),
+    ] {
+        assert!(
+            new_from_str(&cfg(dofzippy, action), zippy_file.clone()).is_err(),
+            "{action}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "zippychord")]
+fn zippy_change_config_reads_each_dictionary_file_once() {
+    let _lk = lock(&CFG_PARSE_LOCK);
+    let cfg = new_from_file(&PathBuf::from("./test_cfgs/zippy_change_config.kbd")).unwrap();
+    let [
+        (dofzippy, dofzippy_cfg),
+        reset,
+        options_only,
+        dict,
+        dict_and_options,
+        mappings,
+    ] = &cfg.zippy_configs[..]
+    else {
+        panic!("expected dofzippy and 5 actions");
+    };
+    assert!(Arc::ptr_eq(dofzippy, &reset.0));
+    assert!(Arc::ptr_eq(dofzippy, &options_only.0));
+    assert!(Arc::ptr_eq(&dict.0, &dict_and_options.0));
+    assert!(!Arc::ptr_eq(dofzippy, &dict.0));
+    assert!(!Arc::ptr_eq(dofzippy, &mappings.0));
+    assert_eq!(
+        [
+            dofzippy_cfg,
+            &reset.1,
+            &options_only.1,
+            &dict.1,
+            &dict_and_options.1
+        ]
+        .map(|c| c.zch_cfg_smart_space),
+        [
+            ZchSmartSpaceCfg::AddSpaceOnly,
+            ZchSmartSpaceCfg::AddSpaceOnly,
+            ZchSmartSpaceCfg::Disabled,
+            ZchSmartSpaceCfg::AddSpaceOnly,
+            ZchSmartSpaceCfg::Full,
+        ]
+    );
+}
+
+#[test]
 fn disallow_nested_tap_hold() {
     let _lk = lock(&CFG_PARSE_LOCK);
     match new_from_file(&std::path::PathBuf::from("./test_cfgs/nested_tap_hold.kbd"))
@@ -399,6 +585,142 @@ fn unknown_defcfg_item_fails() {
 }
 
 #[test]
+fn parse_distance_rejects_out_of_range() {
+    // Regression: the 1..=30000 range promised by the error message must be
+    // enforced for movemouse/mwheel distances. A clippy cleanup (f3488c4)
+    // previously dropped the range guard while keeping the message, so 0 and
+    // 30001..=65535 were silently accepted.
+    for distance in ["0", "30001", "65535"] {
+        let source = format!(
+            r#"(dofsrc a)
+(doflayer base (movemouse-up 1 {distance}))
+"#
+        );
+        let err = parse_cfg(&source).expect_err("out-of-range distance should be rejected");
+        assert!(
+            err.msg.contains("distance must be 1-30000"),
+            "distance {distance}: real e: {}",
+            err.msg
+        );
+    }
+
+    // mwheel shares parse_distance.
+    let source = r#"(dofsrc a)
+(doflayer base (mwheel-up 1 0))
+"#;
+    let err = parse_cfg(source).expect_err("zero mwheel distance should be rejected");
+    assert!(
+        err.msg.contains("distance must be 1-30000"),
+        "real e: {}",
+        err.msg
+    );
+
+    // movemouse-accel min/max distances flow through parse_distance too.
+    let source = r#"(dofsrc a)
+(doflayer base (movemouse-accel-up 1 1 0 5))
+"#;
+    let err = parse_cfg(source).expect_err("zero min distance should be rejected");
+    assert!(err.msg.contains("min distance must be 1-30000"));
+
+    // Boundary values 1 and 30000 are valid.
+    for distance in ["1", "30000"] {
+        let source = format!(
+            r#"(dofsrc a)
+(doflayer base (movemouse-up 1 {distance}))
+"#
+        );
+        parse_cfg(&source)
+            .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+            .expect("in-range distance should parse");
+    }
+}
+
+#[test]
+fn parse_mousewheel_speed() {
+    parse_cfg("(dofsrc a) (doflayer base (mousewheel-speed 50))")
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("valid speed should parse");
+    for (action, msg) in [
+        (
+            "(mousewheel-speed)",
+            "mousewheel-speed expects one parameter, found 0",
+        ),
+        (
+            "(mousewheel-speed 50 50)",
+            "mousewheel-speed expects one parameter, found 2",
+        ),
+        ("(mousewheel-speed 0)", "speed scaling % must be 1-65535"),
+        ("(mousewheel-speed fast)", "speed scaling % must be 1-65535"),
+    ] {
+        let err = parse_cfg(&format!("(dofsrc a) (doflayer base {action})"))
+            .expect_err("invalid mousewheel-speed should be rejected");
+        assert!(err.msg.contains(msg), "{action}: real e: {}", err.msg);
+    }
+}
+
+#[test]
+fn parse_setmouse_wrong_param_count_names_setmouse() {
+    for action in ["(setmouse 1)", "(setmouse 1 2 3)"] {
+        let err = parse_cfg(&format!("(dofsrc a) (doflayer base {action})"))
+            .expect_err("setmouse with wrong parameter count should be rejected");
+        assert!(
+            err.msg.contains("setmouse expects two parameters"),
+            "{action}: real e: {}",
+            err.msg
+        );
+    }
+}
+
+#[test]
+fn parse_unmod_without_keys_has_clean_error_message() {
+    for action in ["(unmod)", "(unshift)"] {
+        let err = parse_cfg(&format!("(dofsrc a) (doflayer base {action})"))
+            .expect_err("unmod without keys should be rejected");
+        assert!(
+            err.msg.contains(" expects at least one key name"),
+            "{action}: real e: {}",
+            err.msg
+        );
+        assert!(
+            !err.msg.contains("expects expects"),
+            "{action}: real e: {}",
+            err.msg
+        );
+    }
+}
+
+#[test]
+fn parse_tap_dance_with_empty_action_list_is_an_error() {
+    for action in ["tap-dance", "tap-dance-eager"] {
+        let err = parse_cfg(&format!("(dofsrc a) (doflayer base ({action} 200 ()))"))
+            .expect_err("tap-dance without actions should be rejected");
+        assert!(
+            err.msg.contains("at least one action"),
+            "{action}: real e: {}",
+            err.msg
+        );
+    }
+}
+
+#[test]
+fn parse_fakekey_delay_wrong_param_count_is_an_error() {
+    for action in [
+        "(on-press-fakekey-delay)",
+        "(on-press-fakekey-delay 10 20)",
+        "(on-release-fakekey-delay)",
+        "(on-release-fakekey-delay 10 20)",
+    ] {
+        let err = parse_cfg(&format!("(dofsrc a) (doflayer base {action})"))
+            .expect_err("fakekey delay with wrong parameter count should be rejected");
+        assert!(
+            err.msg.contains("expects a single number"),
+            "{action}: real e: {}",
+            err.msg
+        );
+    }
+}
+
+#[test]
 fn recursive_multi_is_flattened() {
     macro_rules! atom {
         ($e:expr) => {
@@ -423,19 +745,21 @@ fn recursive_multi_is_flattened() {
     ];
     let s = ParserState::default();
     if let KanataAction::MultipleActions(parsed_multi) = parse_multi(&params, &s).unwrap() {
-        assert_eq!(parsed_multi.len(), 4);
+        assert_eq!(parsed_multi.len(), 6);
         assert_eq!(parsed_multi[0], Action::KeyCode(KeyCode::A));
-        assert_eq!(parsed_multi[1], Action::KeyCode(KeyCode::B));
-        assert_eq!(parsed_multi[2], Action::KeyCode(KeyCode::C));
+        assert_eq!(parsed_multi[2], Action::KeyCode(KeyCode::B));
+        assert_eq!(parsed_multi[4], Action::KeyCode(KeyCode::C));
+        assert_eq!(
+            parsed_multi[1],
+            Action::Custom(&CustomAction::MouseTap(Btn::Mid))
+        );
         assert_eq!(
             parsed_multi[3],
-            Action::Custom(
-                &&[
-                    &CustomAction::MouseTap(Btn::Mid),
-                    &CustomAction::MouseTap(Btn::Left),
-                    &CustomAction::MouseTap(Btn::Right),
-                ][..]
-            )
+            Action::Custom(&CustomAction::MouseTap(Btn::Left))
+        );
+        assert_eq!(
+            parsed_multi[5],
+            Action::Custom(&CustomAction::MouseTap(Btn::Right))
         );
     } else {
         panic!("multi did not parse into multi");
@@ -853,7 +1177,9 @@ fn parse_switch() {
                     &Action::KeyCode(KeyCode::A),
                     BreakOrFallthrough::Break
                 ),
-            ]
+            ],
+            init_fn: None,
+            callbacks: &[],
         })
     );
 }
@@ -934,43 +1260,31 @@ fn parse_virtualkeys() {
     let (klayers, _) = res.klayers.get();
     assert_eq!(
         klayers[0][0][OsCode::KEY_A.as_u16() as usize],
-        Action::Custom(
-            &[&CustomAction::FakeKey {
-                coord: Coord { x: 1, y: 0 },
-                action: FakeKeyAction::Press,
-            }]
-            .as_ref()
-        ),
+        Action::Custom(&CustomAction::FakeKey {
+            coord: Coord { x: 1, y: 0 },
+            action: FakeKeyAction::Press,
+        }),
     );
     assert_eq!(
         klayers[0][0][OsCode::KEY_F.as_u16() as usize],
-        Action::Custom(
-            &[&CustomAction::FakeKey {
-                coord: Coord { x: 1, y: 1 },
-                action: FakeKeyAction::Release,
-            }]
-            .as_ref()
-        ),
+        Action::Custom(&CustomAction::FakeKey {
+            coord: Coord { x: 1, y: 1 },
+            action: FakeKeyAction::Release,
+        }),
     );
     assert_eq!(
         klayers[0][0][OsCode::KEY_K.as_u16() as usize],
-        Action::Custom(
-            &[&CustomAction::FakeKeyOnRelease {
-                coord: Coord { x: 1, y: 0 },
-                action: FakeKeyAction::Toggle,
-            }]
-            .as_ref()
-        ),
+        Action::Custom(&CustomAction::FakeKeyOnRelease {
+            coord: Coord { x: 1, y: 0 },
+            action: FakeKeyAction::Toggle,
+        }),
     );
     assert_eq!(
         klayers[0][0][OsCode::KEY_P.as_u16() as usize],
-        Action::Custom(
-            &[&CustomAction::FakeKeyOnRelease {
-                coord: Coord { x: 1, y: 1 },
-                action: FakeKeyAction::Tap,
-            }]
-            .as_ref()
-        ),
+        Action::Custom(&CustomAction::FakeKeyOnRelease {
+            coord: Coord { x: 1, y: 1 },
+            action: FakeKeyAction::Tap,
+        }),
     );
 }
 
@@ -999,14 +1313,11 @@ fn parse_on_idle_fakekey() {
     let (klayers, _) = res.klayers.get();
     assert_eq!(
         klayers[0][0][OsCode::KEY_A.as_u16() as usize],
-        Action::Custom(
-            &[&CustomAction::FakeKeyOnIdle(FakeKeyOnIdle {
-                coord: Coord { x: 1, y: 0 },
-                action: FakeKeyAction::Tap,
-                idle_duration: 200
-            })]
-            .as_ref()
-        ),
+        Action::Custom(&CustomAction::FakeKeyOnIdle(FakeKeyOnIdle {
+            coord: Coord { x: 1, y: 0 },
+            action: FakeKeyAction::Tap,
+            idle_duration: 200
+        })),
     );
 }
 
@@ -1256,6 +1567,37 @@ new 316
 }
 
 #[test]
+fn doflocalkeys_non_applicable_variant_consumes_value() {
+    // Regression: a non-applicable doflocalkeys-* variant must still consume
+    // each key's paired value. Previously the non-applicable branch did
+    // `insert` + `continue` without advancing the iterator, so a value that
+    // collided with a later key name was read back as a key and tripped a
+    // spurious "Duplicate" error — a config valid on its target OS failed to
+    // parse on every other OS.
+    let non_applicable = DEFLOCALKEYS_VARIANTS
+        .iter()
+        .copied()
+        .find(|v| !doflocalkeys_variant_applies_to_current_os(v))
+        .expect("there are multiple variants, so at least one is non-applicable");
+
+    // The value `2` for key `1` collides with the next declared key `2`.
+    // On the variant's target OS this maps 1->2, 2->3 and parses fine; on
+    // every other OS it must parse fine too, not error with "Duplicate 2".
+    let source = format!(
+        r#"({non_applicable}
+  1 2
+  2 3
+)
+(dofsrc 1 2)
+(doflayer base a b)
+"#
+    );
+    parse_cfg(&source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("non-applicable doflocalkeys variant must not spuriously reject");
+}
+
+#[test]
 fn use_default_overridable_mappings() {
     let source = r#"
 (dofsrc + [  ]  a  b  /  ;  `  =  -  '  ,  .  9  yen ¥  )
@@ -1385,6 +1727,7 @@ fn parse_all_defcfg() {
   sequence-input-mode visible-backspaced
   sequence-backtrack-modcancel no
   log-layer-changes no
+  log-layer-changes-name-only no
   delegate-to-first-layer yes
   movemouse-inherit-accel-state yes
   movemouse-smooth-diagonals yes
@@ -1452,6 +1795,34 @@ fn parse_defcfg_linux_output_bus() {
     assert!(
         err.msg
             .contains("Invalid value for linux-output-device-bus-type")
+    );
+}
+
+#[test]
+fn parse_defcfg_danger_tcp_allow_keylogging() {
+    let default_source = r#"
+(dofsrc a)
+(doflayer base a)
+"#;
+    assert!(
+        !parse_cfg(default_source)
+            .expect("parses")
+            .options
+            .tcp_opts
+            .danger_tcp_allow_keylogging
+    );
+
+    let enabled_source = r#"
+(dofcfg danger-tcp-allow-keylogging yes)
+(dofsrc a)
+(doflayer base a)
+"#;
+    assert!(
+        parse_cfg(enabled_source)
+            .expect("parses")
+            .options
+            .tcp_opts
+            .danger_tcp_allow_keylogging
     );
 }
 
@@ -1640,6 +2011,91 @@ fn parse_defvar_concat() {
         SExpr::Atom(a) => assert_eq!(&a.t, "/home/myuser/mysubdir/helloworld"),
         SExpr::List(l) => panic!("expected string not list: {l:?}"),
     }
+}
+
+#[test]
+fn parse_defvar_cycle_is_error() {
+    let source = r#"
+(dofsrc a)
+(dofvar x $y
+  y $x)
+(doflayer base $x)
+"#;
+    let err = parse_cfg(source).expect_err("variable cycle should be rejected");
+    assert_eq!(err.msg, "variable cycle: y -> x -> y");
+}
+
+#[test]
+fn parse_defvar_self_reference_is_error() {
+    let source = r#"
+(dofsrc a)
+(dofvar x $x)
+(doflayer base $x)
+"#;
+    let err = parse_cfg(source).expect_err("self-referencing variable should be rejected");
+    assert_eq!(err.msg, "variable cycle: x -> x");
+}
+
+#[test]
+fn parse_defvar_longer_cycle_is_error() {
+    let source = r#"
+(dofsrc a)
+(dofvar x $y)
+(dofvar y $z
+  z $x)
+(doflayer base a)
+"#;
+    let err = parse_cfg(source).expect_err("variable cycle should be rejected");
+    assert_eq!(err.msg, "variable cycle: z -> x -> y -> z");
+}
+
+#[test]
+fn parse_defvar_cycle_used_by_concat_is_error() {
+    let source = r#"
+(dofsrc a)
+(dofvar x $y
+  y $x
+  z (concat $x))
+(doflayer base a)
+"#;
+    let err = parse_cfg(source).expect_err("variable cycle should be rejected");
+    assert_eq!(err.msg, "variable cycle: y -> x -> y");
+}
+
+#[test]
+fn parse_defvar_forward_reference_chain() {
+    let source = r#"
+(dofsrc a)
+(dofvar a $b
+  b $c
+  c 1
+  d (multi $a $e $b)
+  e 2)
+(doflayer base $d)
+"#;
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("parses");
+}
+
+#[test]
+fn parse_defvar_cycle_in_list_is_error() {
+    let source = r#"
+(dofsrc a)
+(dofvar x (multi a $x))
+(doflayer base $x)
+"#;
+    let err = parse_cfg(source).expect_err("variable cycle should be rejected");
+    assert_eq!(err.msg, "variable cycle: x -> x");
+
+    let source = r#"
+(dofsrc a)
+(dofvar x ($y)
+  y ($x))
+(doflayer base (macro $x))
+"#;
+    let err = parse_cfg(source).expect_err("variable cycle should be rejected");
+    assert_eq!(err.msg, "variable cycle: y -> x -> y");
 }
 
 #[test]
@@ -2098,6 +2554,35 @@ fn reverse_release_order_must_be_within_multi() {
 }
 
 #[test]
+fn bare_sym_prefix_errors_without_panic() {
+    // A bare 🔣 atom (SYM prefix with no character following) must yield a
+    // graceful parse error rather than panicking inside the unisym handling
+    // (the old code did `unisym.chars().next().expect("1 char")`).
+    let source = "
+(dofsrc a)
+(doflayer base 🔣)
+";
+    let err = parse_cfg(source).expect_err("bare 🔣 must be a parse error, not a panic");
+    assert!(
+        err.msg.contains('🔣'),
+        "unexpected error message: {}",
+        err.msg
+    );
+}
+
+#[test]
+fn inline_sym_prefix_unicode_parses() {
+    // The inline `🔣X` atom form should still parse to a unicode action.
+    let source = "
+(dofsrc a)
+(doflayer base 🔣a)
+";
+    parse_cfg(source)
+        .map_err(|e| eprintln!("{:?}", miette::Error::from(e)))
+        .expect("🔣a should parse as a unicode action");
+}
+
+#[test]
 fn parse_clipboard_actions() {
     let source = "
 (dofsrc)
@@ -2109,4 +2594,169 @@ fn parse_clipboard_actions() {
 )
 ";
     parse_cfg(source).map(|_| ()).expect("success");
+}
+
+/// `mouse-movement-key` parses on every platform that supports the feature
+/// (Linux, Android, macOS, Windows-interception, unknown). Regression guard
+/// for the macOS cfg gate previously omitting `target_os = "macos"`, which
+/// caused the option to fail with "Unknown dofcfg option" on macOS.
+#[cfg(any(
+    all(target_os = "windows", feature = "interception_driver"),
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "unknown"
+))]
+#[test]
+fn parse_mouse_movement_key() {
+    let source = "
+(dofcfg
+  process-unmapped-keys yes
+  mouse-movement-key mvmt
+)
+(dofsrc a mvmt)
+(doflayer base a _)
+";
+    let icfg = parse_cfg(source).expect("parses");
+    assert_eq!(
+        icfg.options.mouse_movement_key,
+        Some(crate::keys::OsCode::KEY_766),
+    );
+}
+
+/// Regression guard for the hwid length fencepost in `sexpr_to_hwids_vec`.
+///
+/// Bytes parsed from a hwid are packed into a fixed `[u8; HWID_ARR_SZ]` array.
+/// The bounds check must reject an over-long hwid with a clean "too long" error
+/// instead of indexing out of bounds and panicking. Valid indices are
+/// `0..HWID_ARR_SZ`, so the guard compares `i >= HWID_ARR_SZ` (not `>`): the
+/// first index equal to the array length is already out of bounds and must be
+/// rejected *before* the `hwid[i] = b` assignment.
+#[cfg(any(
+    all(target_os = "windows", feature = "interception_driver"),
+    target_os = "unknown"
+))]
+#[test]
+fn wintercept_hwids_reject_overlong_cleanly() {
+    use crate::cfg::sexpr::{SExpr, Span, Spanned};
+
+    fn hwids_expr(hwid: String) -> SExpr {
+        SExpr::List(Spanned::new(
+            vec![SExpr::Atom(Spanned::new(hwid, Span::default()))],
+            Span::default(),
+        ))
+    }
+
+    let label = "windows-interception-mouse-hwids";
+    let entry_label = "entry in windows-interception-mouse-hwids";
+
+    // Exactly HWID_ARR_SZ bytes fit (indices 0..HWID_ARR_SZ).
+    let exact = vec!["0"; HWID_ARR_SZ].join(",");
+    super::dofcfg::sexpr_to_hwids_vec(&hwids_expr(exact), label, entry_label)
+        .expect("hwid of exactly HWID_ARR_SZ bytes should parse");
+
+    // A short hwid parses fine.
+    super::dofcfg::sexpr_to_hwids_vec(&hwids_expr("1, 2, 3".to_string()), label, entry_label)
+        .expect("short hwid should parse");
+
+    // One byte past the limit must be a clean error, not an index-out-of-bounds panic.
+    let overlong = vec!["0"; HWID_ARR_SZ + 1].join(",");
+    let err = super::dofcfg::sexpr_to_hwids_vec(&hwids_expr(overlong), label, entry_label)
+        .expect_err("over-long hwid should be rejected");
+    assert!(
+        err.msg.contains("too long"),
+        "expected a 'too long' error, got: {}",
+        err.msg
+    );
+}
+
+/// Regression guard for the singular `windows-interception-mouse-hwid` path, whose
+/// inline array-bounds check shares the same fencepost as `sexpr_to_hwids_vec`.
+#[cfg(any(
+    all(target_os = "windows", feature = "interception_driver"),
+    target_os = "unknown"
+))]
+#[test]
+fn parse_defcfg_wintercept_mouse_hwid_rejects_overlong() {
+    // One byte past the limit must be a clean error, not an index-out-of-bounds panic.
+    let overlong = vec!["0"; HWID_ARR_SZ + 1].join(",");
+    let source = format!(
+        "
+(dofcfg
+  windows-interception-mouse-hwid \"{overlong}\"
+)
+(dofsrc a)
+(doflayer base a)
+"
+    );
+    let err = parse_cfg(&source).expect_err("over-long hwid should be rejected");
+    assert!(
+        err.msg.contains("too long"),
+        "expected a 'too long' error, got: {}",
+        err.msg
+    );
+
+    // A short hwid still parses.
+    let source = "
+(dofcfg
+  windows-interception-mouse-hwid \"70, 0, 60, 0\"
+)
+(dofsrc a)
+(doflayer base a)
+";
+    parse_cfg(source).expect("short hwid should parse");
+}
+
+#[test]
+fn dofchordsv2_include_without_file_name_is_an_error() {
+    let source = "
+(dofcfg concurrent-tap-hold yes)
+(dofsrc a b)
+(doflayer base a b)
+(dofchordsv2
+  (include) () 100 all-released ()
+)
+";
+    let err = parse_cfg(source).expect_err("include without a file name must be rejected");
+    assert!(
+        err.msg.contains("include"),
+        "unexpected error message: {}",
+        err.msg
+    );
+}
+
+#[test]
+fn dofchordsv2_include_with_list_file_name_is_an_error() {
+    let source = "
+(dofcfg concurrent-tap-hold yes)
+(dofsrc a b)
+(doflayer base a b)
+(dofchordsv2
+  (include (a b)) () 100 all-released ()
+)
+";
+    let err = parse_cfg(source).expect_err("include with a list must be rejected");
+    assert!(
+        err.msg.contains("include"),
+        "unexpected error message: {}",
+        err.msg
+    );
+}
+
+#[test]
+fn dofchordsv2_include_of_missing_file_is_an_error() {
+    let source = "
+(dofcfg concurrent-tap-hold yes)
+(dofsrc a b)
+(doflayer base a b)
+(dofchordsv2
+  (include this-chord-file-does-not-exist.txt) () 100 all-released ()
+)
+";
+    let err = parse_cfg(source).expect_err("include of a missing file must be rejected");
+    assert!(
+        err.msg.contains("this-chord-file-does-not-exist.txt"),
+        "unexpected error message: {}",
+        err.msg
+    );
 }

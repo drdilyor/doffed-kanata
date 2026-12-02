@@ -18,7 +18,70 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 
 #[cfg(feature = "tcp_server")]
-pub type Connections = Arc<Mutex<HashMap<String, TcpStream>>>;
+const LAYER_CHANGE_SUBSCRIPTION: u8 = 1 << 0;
+#[cfg(feature = "tcp_server")]
+const HOLD_ACTIVATED_SUBSCRIPTION: u8 = 1 << 1;
+#[cfg(feature = "tcp_server")]
+const TAP_ACTIVATED_SUBSCRIPTION: u8 = 1 << 2;
+#[cfg(feature = "tcp_server")]
+const MESSAGE_PUSH_SUBSCRIPTION: u8 = 1 << 3;
+#[cfg(feature = "tcp_server")]
+const CONFIG_FILE_RELOAD_SUBSCRIPTION: u8 = 1 << 4;
+#[cfg(feature = "tcp_server")]
+const DEFAULT_SUBSCRIPTIONS: u8 =
+    LAYER_CHANGE_SUBSCRIPTION | MESSAGE_PUSH_SUBSCRIPTION | CONFIG_FILE_RELOAD_SUBSCRIPTION;
+
+#[cfg(feature = "tcp_server")]
+pub struct Connection {
+    pub stream: TcpStream,
+    subscriptions: u8,
+}
+
+#[cfg(feature = "tcp_server")]
+impl Connection {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            stream,
+            subscriptions: DEFAULT_SUBSCRIPTIONS,
+        }
+    }
+
+    fn set_subscriptions(&mut self, options: &[String]) -> Result<(), String> {
+        let mut subscriptions = 0;
+        for option in options {
+            subscriptions |= match option.as_str() {
+                LAYER_CHANGE => LAYER_CHANGE_SUBSCRIPTION,
+                HOLD_ACTIVATED => HOLD_ACTIVATED_SUBSCRIPTION,
+                TAP_ACTIVATED => TAP_ACTIVATED_SUBSCRIPTION,
+                MESSAGE_PUSH => MESSAGE_PUSH_SUBSCRIPTION,
+                CONFIG_FILE_RELOAD => CONFIG_FILE_RELOAD_SUBSCRIPTION,
+                _ => {
+                    return Err(format!(
+                        "unknown subscription option {option:?}; valid options: {}",
+                        VALID_SUBSCRIBE_OPTIONS.join(", ")
+                    ));
+                }
+            };
+        }
+        self.subscriptions = subscriptions;
+        Ok(())
+    }
+
+    pub fn is_subscribed_to(&self, message: &ServerMessage) -> bool {
+        let subscription = match message {
+            ServerMessage::LayerChange { .. } => LAYER_CHANGE_SUBSCRIPTION,
+            ServerMessage::HoldActivated { .. } => HOLD_ACTIVATED_SUBSCRIPTION,
+            ServerMessage::TapActivated { .. } => TAP_ACTIVATED_SUBSCRIPTION,
+            ServerMessage::MessagePush { .. } => MESSAGE_PUSH_SUBSCRIPTION,
+            ServerMessage::ConfigFileReload { .. } => CONFIG_FILE_RELOAD_SUBSCRIPTION,
+            _ => return false,
+        };
+        self.subscriptions & subscription != 0
+    }
+}
+
+#[cfg(feature = "tcp_server")]
+pub type Connections = Arc<Mutex<HashMap<String, Connection>>>;
 
 #[cfg(not(feature = "tcp_server"))]
 pub type Connections = ();
@@ -54,6 +117,7 @@ fn to_action(val: FakeKeyActionMessage) -> FakeKeyAction {
 /// Handles reload commands with optional wait/timeout for completion confirmation.
 /// Returns false if the connection should be closed, true otherwise.
 #[cfg(feature = "tcp_server")]
+#[allow(clippy::too_many_arguments)]
 fn handle_reload_with_wait(
     reload_cmd: ClientMessage,
     wait: Option<bool>,
@@ -62,6 +126,7 @@ fn handle_reload_with_wait(
     kanata: &Arc<Mutex<Kanata>>,
     connections: &Connections,
     addr: &str,
+    wakeup_channel: &Sender<KeyEvent>,
 ) -> bool {
     let (response, reload_ok) = match kanata.lock().handle_client_command(reload_cmd) {
         Ok(_) => (ServerResponse::Ok, true),
@@ -78,6 +143,12 @@ fn handle_reload_with_wait(
 
     // If wait flag is set and reload succeeded, poll for completion
     if reload_ok && wait.unwrap_or(false) {
+        // The processing loop may be blocked waiting for input and only does
+        // the reload once woken up, so wake it now instead of after the wait.
+        use kanata_parser::keys::*;
+        wakeup_channel
+            .send(KeyEvent::new(OsCode::KEY_RESERVED, KeyValue::WakeUp))
+            .expect("write key event");
         let timeout_ms = timeout_ms.unwrap_or(5000);
         let start = std::time::Instant::now();
         let timeout_duration = std::time::Duration::from_millis(timeout_ms);
@@ -171,14 +242,25 @@ impl TcpServer {
                             }
                         };
 
-                        connections.lock().insert(
-                            addr.clone(),
-                            stream.try_clone().expect("stream is clonable"),
-                        );
-                        let reader = serde_json::Deserializer::from_reader(
-                            stream.try_clone().expect("stream is clonable"),
-                        )
-                        .into_iter::<ClientMessage>();
+                        // Cloning needs a new file descriptor, so it fails when the process is
+                        // out of them. Drop this client instead of panicking the accept thread.
+                        let (writer_stream, reader_stream) =
+                            match (stream.try_clone(), stream.try_clone()) {
+                                (Ok(writer_stream), Ok(reader_stream)) => {
+                                    (writer_stream, reader_stream)
+                                }
+                                (Err(e), _) | (_, Err(e)) => {
+                                    log::error!(
+                                        "failed to clone stream, dropping client {addr}: {e:?}"
+                                    );
+                                    continue;
+                                }
+                            };
+                        connections
+                            .lock()
+                            .insert(addr.clone(), Connection::new(writer_stream));
+                        let reader = serde_json::Deserializer::from_reader(reader_stream)
+                            .into_iter::<ClientMessage>();
 
                         log::info!("listening for incoming messages {addr}");
 
@@ -191,6 +273,33 @@ impl TcpServer {
                                     Ok(event) => {
                                         log::debug!("tcp server received command: {:?}", event);
                                         match event {
+                                            ClientMessage::Subscribe(options) => {
+                                                let allow_keylogging =
+                                                    kanata.lock().allows_keylogging();
+                                                let result = connections
+                                                    .lock()
+                                                    .get_mut(&addr)
+                                                    .ok_or_else(|| {
+                                                        "connection was removed".to_string()
+                                                    })
+                                                    .and_then(|connection| {
+                                                        if !allow_keylogging && options.iter().any(|s| kanata_tcp_protocol::subscribe_option_is_keylogging(s)) {
+                                                            return Err(format!("Subscribed with options {:?} while danger-tcp-allow-keylogging is false.\n\
+                                                                               The kanata config must set the option to true to allow this subscribe command.", options));
+                                                        }
+                                                        connection.set_subscriptions(&options)
+                                                    });
+                                                if let Err(msg) = result
+                                                    && !send_response(
+                                                        &mut stream,
+                                                        ServerResponse::Error { msg },
+                                                        &connections,
+                                                        &addr,
+                                                    )
+                                                {
+                                                    break;
+                                                }
+                                            }
                                             ClientMessage::ChangeLayer { new } => {
                                                 kanata.lock().change_layer(new);
                                             }
@@ -201,6 +310,22 @@ impl TcpServer {
                                                         .layer_info
                                                         .iter()
                                                         .map(|info| info.name.clone())
+                                                        .collect::<Vec<_>>(),
+                                                };
+                                                match stream.write_all(&msg.as_bytes()) {
+                                                    Ok(_) => {}
+                                                    Err(err) => log::error!(
+                                                        "server could not send response: {err}"
+                                                    ),
+                                                }
+                                            }
+                                            ClientMessage::RequestFakeKeyNames {} => {
+                                                let msg = ServerMessage::FakeKeyNames {
+                                                    names: kanata
+                                                        .lock()
+                                                        .virtual_keys
+                                                        .keys()
+                                                        .cloned()
                                                         .collect::<Vec<_>>(),
                                                 };
                                                 match stream.write_all(&msg.as_bytes()) {
@@ -298,11 +423,15 @@ impl TcpServer {
                                                 let capabilities = vec![
                                                     "reload".to_string(),
                                                     "layer-names".to_string(),
+                                                    "fake-key-names".to_string(),
                                                     "layer-change".to_string(),
+                                                    "hold-activated".to_string(),
+                                                    "tap-activated".to_string(),
                                                     "current-layer-name".to_string(),
                                                     "current-layer-info".to_string(),
                                                     "fake-key".to_string(),
                                                     "set-mouse".to_string(),
+                                                    "subscribe".to_string(),
                                                 ];
                                                 let msg = ServerMessage::HelloOk {
                                                     version,
@@ -333,6 +462,7 @@ impl TcpServer {
                                                     &kanata,
                                                     &connections,
                                                     &addr,
+                                                    &wakeup_channel,
                                                 ) {
                                                     break;
                                                 }
@@ -347,6 +477,7 @@ impl TcpServer {
                                                     &kanata,
                                                     &connections,
                                                     &addr,
+                                                    &wakeup_channel,
                                                 ) {
                                                     break;
                                                 }
@@ -361,6 +492,7 @@ impl TcpServer {
                                                     &kanata,
                                                     &connections,
                                                     &addr,
+                                                    &wakeup_channel,
                                                 ) {
                                                     break;
                                                 }
@@ -385,6 +517,7 @@ impl TcpServer {
                                                     &kanata,
                                                     &connections,
                                                     &addr,
+                                                    &wakeup_channel,
                                                 ) {
                                                     break;
                                                 }
@@ -409,6 +542,7 @@ impl TcpServer {
                                                     &kanata,
                                                     &connections,
                                                     &addr,
+                                                    &wakeup_channel,
                                                 ) {
                                                     break;
                                                 }
@@ -416,10 +550,10 @@ impl TcpServer {
                                         }
                                         use kanata_parser::keys::*;
                                         wakeup_channel
-                                            .send(KeyEvent {
-                                                code: OsCode::KEY_RESERVED,
-                                                value: KeyValue::WakeUp,
-                                            })
+                                            .send(KeyEvent::new(
+                                                OsCode::KEY_RESERVED,
+                                                KeyValue::WakeUp,
+                                            ))
                                             .expect("write key event");
                                     }
                                     Err(e) => {
@@ -436,6 +570,10 @@ impl TcpServer {
                                     }
                                 }
                             }
+                            // The reader also ends when the client disconnects. Without this, the
+                            // notification stream stays in the map, holding a file descriptor,
+                            // until a later broadcast to it fails.
+                            connections.lock().remove(&addr);
                         });
                     }
                     Err(_) => log::error!("not able to accept client connection"),

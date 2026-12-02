@@ -61,6 +61,7 @@ impl Default for CfgLinuxOptions {
 pub enum LinuxCfgOutputBusType {
     BusUsb,
     BusI8042,
+    BusVirtual,
 }
 
 #[cfg(any(target_os = "macos", target_os = "unknown"))]
@@ -68,6 +69,7 @@ pub enum LinuxCfgOutputBusType {
 pub struct CfgMacosOptions {
     pub macos_dev_names_include: Option<Vec<String>>,
     pub macos_dev_names_exclude: Option<Vec<String>>,
+    pub macos_continue_if_no_devs_found: bool,
 }
 
 #[cfg(any(
@@ -86,7 +88,7 @@ pub struct CfgWinterceptOptions {
 #[derive(Debug, Clone, Default)]
 pub struct CfgWindowsOptions {
     pub windows_altgr: AltGrBehaviour,
-    pub sync_keystates: bool,
+    pub windows_sync_keystates: WinSyncKeystateBehaviour,
 }
 
 #[cfg(all(any(target_os = "windows", target_os = "unknown"), feature = "gui"))]
@@ -131,6 +133,11 @@ impl Default for CfgOptionsGui {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct CfgTcpOptions {
+    pub danger_tcp_allow_keylogging: bool,
+}
+
 #[derive(Debug)]
 pub struct CfgOptions {
     pub process_unmapped_keys: bool,
@@ -139,11 +146,13 @@ pub struct CfgOptions {
     pub allow_hardware_repeat: bool,
     pub start_alias: Option<String>,
     pub enable_cmd: bool,
+    pub tcp_opts: CfgTcpOptions,
     pub sequence_timeout: u16,
     pub sequence_input_mode: SequenceInputMode,
     pub sequence_backtrack_modcancel: bool,
     pub sequence_always_on: bool,
     pub log_layer_changes: bool,
+    pub log_layer_changes_name_only: bool,
     pub delegate_to_first_layer: bool,
     pub movemouse_inherit_accel_state: bool,
     pub movemouse_smooth_diagonals: bool,
@@ -154,10 +163,12 @@ pub struct CfgOptions {
     pub rapid_event_delay: u16,
     pub trans_resolution_behavior_v2: bool,
     pub chords_v2_min_idle: u16,
+    pub tap_hold_require_prior_idle: u16,
     #[cfg(any(
         all(target_os = "windows", feature = "interception_driver"),
         target_os = "linux",
         target_os = "android",
+        target_os = "macos",
         target_os = "unknown"
     ))]
     pub mouse_movement_key: Option<OsCode>,
@@ -185,11 +196,13 @@ impl Default for CfgOptions {
             allow_hardware_repeat: true,
             start_alias: None,
             enable_cmd: false,
+            tcp_opts: Default::default(),
             sequence_timeout: 1000,
             sequence_input_mode: SequenceInputMode::HiddenSuppressed,
             sequence_backtrack_modcancel: true,
             sequence_always_on: false,
             log_layer_changes: true,
+            log_layer_changes_name_only: false,
             delegate_to_first_layer: false,
             movemouse_inherit_accel_state: false,
             movemouse_smooth_diagonals: false,
@@ -200,10 +213,12 @@ impl Default for CfgOptions {
             rapid_event_delay: 5,
             trans_resolution_behavior_v2: true,
             chords_v2_min_idle: 5,
+            tap_hold_require_prior_idle: 0,
             #[cfg(any(
                 all(target_os = "windows", feature = "interception_driver"),
                 target_os = "linux",
                 target_os = "android",
+                target_os = "macos",
                 target_os = "unknown"
             ))]
             mouse_movement_key: None,
@@ -414,10 +429,10 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                     "linux-output-device-bus-type" => {
                         let bus_type = sexpr_to_str_or_err(val, label)?;
                         match bus_type {
-                            "USB" | "I8042" => {}
+                            "USB" | "I8042" | "virtual" => {}
                             _ => bail_expr!(
                                 val,
-                                "Invalid value for linux-output-device-bus-type.\nExpected one of: USB or I8042"
+                                "Invalid value for linux-output-device-bus-type.\nExpected one of: USB | I8042 | virtual"
                             ),
                         };
                         #[cfg(any(
@@ -429,6 +444,7 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                             let bus_type = match bus_type {
                                 "USB" => LinuxCfgOutputBusType::BusUsb,
                                 "I8042" => LinuxCfgOutputBusType::BusI8042,
+                                "virtual" => LinuxCfgOutputBusType::BusVirtual,
                                 _ => unreachable!("validated earlier"),
                             };
                             cfg.linux_opts.linux_output_bus_type = bus_type;
@@ -478,9 +494,26 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                         }
                     }
                     "windows-sync-keystates" => {
+                        let sync_mode = sexpr_to_str_or_err(val, label)?;
+                        match sync_mode {
+                            "none" | "clear-kanata-states" | "clear-kanata-and-os-states" => {}
+                            _ => bail_expr!(
+                                val,
+                                "Invalid value for {label}.\nExpected one of: none | clear-kanata-states | clear-kanata-and-os-states"
+                            ),
+                        };
                         #[cfg(any(target_os = "windows", target_os = "unknown"))]
                         {
-                            cfg.windows_opts.sync_keystates = parse_defcfg_val_bool(val, label)?;
+                            cfg.windows_opts.windows_sync_keystates = match sync_mode {
+                                "none" => WinSyncKeystateBehaviour::WinSyncDoNothing,
+                                "clear-kanata-states" => {
+                                    WinSyncKeystateBehaviour::WinSyncClearKanataStates
+                                }
+                                "clear-kanata-and-os-states" => {
+                                    WinSyncKeystateBehaviour::WinSyncClearKanataAndOsStates
+                                }
+                                _ => unreachable!("validated earlier"),
+                            };
                         }
                     }
                     "windows-interception-mouse-hwid" => {
@@ -513,7 +546,10 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                             let hwid_slice = hwid_vec.iter().copied().enumerate()
                                 .try_fold([0u8; HWID_ARR_SZ], |mut hwid, idx_byte| {
                                     let (i, b) = idx_byte;
-                                    if i > HWID_ARR_SZ {
+                                    // Valid indices are 0..HWID_ARR_SZ, so the first index equal
+                                    // to the length is already out of bounds; reject with `>=`
+                                    // (not `>`) to avoid indexing past the array and panicking.
+                                    if i >= HWID_ARR_SZ {
                                         bail_expr!(val, "{label} is too long; it should be up to {HWID_ARR_SZ} numbers [0,255]")
                                     }
                                     hwid[i] = b;
@@ -675,6 +711,13 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                             cfg.macos_opts.macos_dev_names_exclude = Some(dev_names);
                         }
                     }
+                    "macos-continue-if-no-devs-found" => {
+                        #[cfg(any(target_os = "macos", target_os = "unknown"))]
+                        {
+                            cfg.macos_opts.macos_continue_if_no_devs_found =
+                                parse_defcfg_val_bool(val, label)?
+                        }
+                    }
                     "tray-icon" => {
                         #[cfg(all(
                             any(target_os = "windows", target_os = "unknown"),
@@ -829,11 +872,21 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                         cfg.start_alias = parse_defcfg_val_string(val, label)?
                     }
                     "danger-enable-cmd" => cfg.enable_cmd = parse_defcfg_val_bool(val, label)?,
+                    "danger-tcp-allow-keylogging" => {
+                        let allowed = parse_defcfg_val_bool(val, label)?;
+                        if allowed {
+                            log::warn!("DANGER! keylogging over TCP is enabled");
+                        }
+                        cfg.tcp_opts.danger_tcp_allow_keylogging = allowed;
+                    }
                     "sequence-backtrack-modcancel" => {
                         cfg.sequence_backtrack_modcancel = parse_defcfg_val_bool(val, label)?
                     }
                     "log-layer-changes" => {
                         cfg.log_layer_changes = parse_defcfg_val_bool(val, label)?
+                    }
+                    "log-layer-changes-name-only" => {
+                        cfg.log_layer_changes_name_only = parse_defcfg_val_bool(val, label)?
                     }
                     "delegate-to-first-layer" => {
                         cfg.delegate_to_first_layer = parse_defcfg_val_bool(val, label)?;
@@ -894,11 +947,15 @@ pub fn parse_defcfg(expr: &[SExpr]) -> Result<CfgOptions> {
                         }
                         cfg.chords_v2_min_idle = min_idle;
                     }
+                    "tap-hold-require-prior-idle" => {
+                        cfg.tap_hold_require_prior_idle = parse_cfg_val_u16(val, label, false)?;
+                    }
                     "mouse-movement-key" => {
                         #[cfg(any(
                             all(target_os = "windows", feature = "interception_driver"),
                             target_os = "linux",
                             target_os = "android",
+                            target_os = "macos",
                             target_os = "unknown"
                         ))]
                         {
@@ -965,13 +1022,7 @@ fn parse_cfg_val_u16(expr: &SExpr, label: &str, exclude_zero: bool) -> Result<u1
     match &expr {
         SExpr::Atom(v) => Ok(str::parse::<u16>(v.t.trim_atom_quotes())
             .ok()
-            .and_then(|u| {
-                if exclude_zero && u == 0 {
-                    None
-                } else {
-                    Some(u)
-                }
-            })
+            .filter(|&u| !(exclude_zero && u == 0))
             .ok_or_else(|| anyhow_expr!(expr, "{label} must be {start}-65535"))?),
         SExpr::List(_) => {
             bail_expr!(
@@ -1063,7 +1114,7 @@ fn sexpr_to_list_or_err<'a>(expr: &'a SExpr, label: &str) -> Result<&'a [SExpr]>
     all(feature = "interception_driver", target_os = "windows"),
     target_os = "unknown"
 ))]
-fn sexpr_to_hwids_vec(
+pub(crate) fn sexpr_to_hwids_vec(
     val: &SExpr,
     label: &str,
     entry_label: &str,
@@ -1084,7 +1135,10 @@ fn sexpr_to_hwids_vec(
         let hwid_slice = hwid_vec.iter().copied().enumerate()
             .try_fold([0u8; HWID_ARR_SZ], |mut hwid, idx_byte| {
                 let (i, b) = idx_byte;
-                if i > HWID_ARR_SZ {
+                // Valid indices are 0..HWID_ARR_SZ, so the first index equal to the
+                // length is already out of bounds; reject with `>=` (not `>`) to
+                // avoid indexing past the array and panicking.
+                if i >= HWID_ARR_SZ {
                     bail_expr!(hwid_expr, "entry in {label} is too long; it should be up to {HWID_ARR_SZ} 8-bit unsigned integers")
                 }
                 hwid[i] = b;
@@ -1119,6 +1173,15 @@ pub enum AltGrBehaviour {
     DoNothing,
     CancelLctlPress,
     AddLctlRelease,
+}
+
+#[cfg(any(target_os = "windows", target_os = "unknown"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WinSyncKeystateBehaviour {
+    WinSyncDoNothing,
+    #[default]
+    WinSyncClearKanataStates,
+    WinSyncClearKanataAndOsStates,
 }
 
 #[cfg(any(target_os = "windows", target_os = "unknown"))]

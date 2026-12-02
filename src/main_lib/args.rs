@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(author, version, verbatim_doc_comment)]
+#[command(args_conflicts_with_subcommands = true)]
 /// kanata: an advanced software key remapper
 ///
 /// kanata remaps key presses to other keys or complex actions depending on the
@@ -61,11 +62,7 @@ kanata.kbd in the current working directory and
     #[cfg(any(
         target_os = "macos",
         any(target_os = "linux", target_os = "android"),
-        all(
-            target_os = "windows",
-            feature = "interception_driver",
-            not(feature = "gui")
-        )
+        all(target_os = "windows", feature = "interception_driver")
     ))]
     #[arg(short, long)]
     pub list: bool,
@@ -117,6 +114,35 @@ kanata.kbd in the current working directory and
     /// treat emergency exit as a failure and restart.
     #[arg(long, default_value = "0", verbatim_doc_comment)]
     pub emergency_exit_code: i32,
+
+    /// Release the keyboard grab while the screen is locked or another user
+    /// holds the console (fast user switching), and re-grab once kanata's
+    /// session is back. Useful on shared Macs so the lock screen and other
+    /// users get an unmodified keyboard. Off by default to preserve the
+    /// historical always-grab behavior.
+    #[cfg(target_os = "macos")]
+    #[arg(long, verbatim_doc_comment)]
+    pub release_grab_on_lock: bool,
+
+    /// Request/register macOS Accessibility permission and exit.
+    /// This does not read a config file, open keyboard devices, or start remapping.
+    #[cfg(target_os = "macos")]
+    #[arg(long, verbatim_doc_comment)]
+    pub macos_request_permissions: bool,
+
+    #[cfg(all(feature = "tcp_server", not(feature = "gui")))]
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[cfg(all(feature = "tcp_server", not(feature = "gui")))]
+#[derive(clap::Subcommand, Debug)]
+pub enum Command {
+    /// Send a message to the TCP server of a running kanata and exit.
+    ///
+    /// Waits until kanata has processed the message. The exit code is
+    /// non-zero if anything failed, e.g. an unknown layer or virtual key.
+    Msg(super::msg::MsgArgs),
 }
 
 #[cfg(test)]
@@ -153,6 +179,58 @@ mod tests {
     fn emergency_exit_code_custom() {
         let args = Args::try_parse_from(["kanata", "--emergency-exit-code", "42"]).unwrap();
         assert_eq!(args.emergency_exit_code, 42);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn release_grab_on_lock_default_false() {
+        let args = Args::try_parse_from(["kanata"]).unwrap();
+        assert!(!args.release_grab_on_lock);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn release_grab_on_lock_enabled() {
+        let args = Args::try_parse_from(["kanata", "--release-grab-on-lock"]).unwrap();
+        assert!(args.release_grab_on_lock);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_request_permissions_enabled() {
+        let args = Args::try_parse_from(["kanata", "--macos-request-permissions"]).unwrap();
+        assert!(args.macos_request_permissions);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn help_mentions_macos_request_permissions() {
+        use clap::CommandFactory;
+
+        let help = Args::command().render_long_help().to_string();
+        assert!(help.contains("--macos-request-permissions"));
+    }
+
+    #[cfg(all(feature = "tcp_server", not(feature = "gui")))]
+    #[test]
+    fn msg_subcommand() {
+        let args =
+            Args::try_parse_from(["kanata", "msg", "-p", "9999", "act-on-fake-key", "fk"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Msg(_))));
+    }
+
+    #[cfg(all(feature = "tcp_server", not(feature = "gui")))]
+    #[test]
+    fn no_subcommand_by_default() {
+        let args = Args::try_parse_from(["kanata", "-c", "test.kbd"]).unwrap();
+        assert!(args.command.is_none());
+    }
+
+    #[cfg(all(feature = "tcp_server", not(feature = "gui")))]
+    #[test]
+    fn msg_conflicts_with_daemon_args() {
+        let res = Args::try_parse_from(["kanata", "-c", "test.kbd", "msg", "-p", "1", "hello"]);
+        assert!(res.is_err());
     }
 
     #[test]

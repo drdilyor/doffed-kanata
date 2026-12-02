@@ -2,7 +2,7 @@
 
 <!-- NOTE: GitHub release doc seems to not support multiline paragraph joining as opposed to other places markdown is used in GitHub. Keep paragraphs on one line in this file, as ugly as it is to do so. -->
 
-Link to the appropriate configuration guide version: [guide link TODO: FIX LINK](https://github.com/jtroo/kanata/blob/FIXME/docs/config.adoc).
+Link to the appropriate configuration guide version: [guide link TODO: FIX LINK](https://github.com/jtroo/kanata/blob/vFIXME/docs/config.adoc).
 
 ## Changelog (since <TODO: previous_version_here>)
 
@@ -108,9 +108,11 @@ Explanation of items in the binary variant:
 <details>
 <summary>Instructions</summary>
 
-The supported Karabiner driver version in this release is `v6.2.0`.
+The supported Karabiner driver version in this release is `v8.0.0`. This
+release uses driver protocol 7 and is not compatible with protocol-5
+VirtualHIDDevice releases such as v6.2.0.
 
-**WARNING**: macOS does not support mouse as input. The `mbck` and `mfwd` mouse button actions are also not operational.
+**NOTE**: macOS mouse button input requires Accessibility or Input Monitoring permission in System Settings > Privacy & Security.
 
 ### Binary variants
 
@@ -123,7 +125,10 @@ Explanation of items in the binary variant:
 
 ### Instructions for macOS 11 and newer
 
-You must use the Karabiner driver version `v6.2.0`.
+You must use the Karabiner driver version `v8.0.0`.
+
+Follow the current [macOS setup instructions](https://github.com/jtroo/kanata/blob/main/docs/setup-macos.md)
+to install and activate the driver.
 
 Please read through this issue comment:
 

@@ -28,18 +28,22 @@ may have content not applicable to the version you are using.
 See below for links to specific guide versions.
 
 ifdef::env-github[]
+* https://github.com/jtroo/kanata/blob/v1.12.0/docs/config.adoc[v1.12.0]
+* https://github.com/jtroo/kanata/blob/v1.11.0/docs/config.adoc[v1.11.0]
+* https://github.com/jtroo/kanata/blob/v1.10.1/docs/config.adoc[v1.10.1]
 * https://github.com/jtroo/kanata/blob/v1.10.0/docs/config.adoc[v1.10.0]
 * https://github.com/jtroo/kanata/blob/v1.9.0/docs/config.adoc[v1.9.0]
 * https://github.com/jtroo/kanata/blob/v1.8.1/docs/config.adoc[v1.8.1]
 * https://github.com/jtroo/kanata/blob/v1.8.0/docs/config.adoc[v1.8.0]
-* https://github.com/jtroo/kanata/blob/v1.7.0/docs/config.adoc[v1.7.0]
 endif::[]
 ifndef::env-github[]
+* link:/config-1.12.0.html[v1.12.0]
+* link:/config-1.11.0.html[v1.11.0]
+* link:/config-1.10.1.html[v1.10.1]
 * link:/config-1.10.0.html[v1.10.0]
 * link:/config-1.9.0.html[v1.9.0]
 * link:/config-1.8.1.html[v1.8.1]
 * link:/config-1.8.0.html[v1.8.0]
-* link:/config-1.7.0.html[v1.7.0]
 endif::[]
 
 == Preamble
@@ -327,6 +331,16 @@ e.g. in the example above, these affect keys other than `caps`.
 
 If a key is not mapped explicitly or through these wildcards, it will be implicitly mapped to a <<transparent-key,transparent key>>.
 
+**Key processing**
+
+The `$input` keys in all `doflayermap` sections will be processed by kanata, even if:
+
+* the layer is inactive
+* the key is omitted from `dofsrc`
+* the `process-unmapped-keys` configuration is omitted, set to `no`, or the key is within `(all-except ...)`
+
+This is particularly relevant for the issue described in <<windows-only-windows-altgr>>.
+
 [[review-of-required-configuration-entries]]
 === Review of required configuration entries
 
@@ -364,6 +378,9 @@ will also work for most keys to tell you the key name.
 It will be shown as the `event.code` field in the web page
 after you press the key.
 
+Game controller inputs have their own names, listed in
+<<dofgamepad,Game controllers>>.
+
 [[non-us-keyboards]]
 == Non-US keyboards
 
@@ -387,6 +404,14 @@ IMPORTANT: On Windows, you should use either `kanata_winIOv2.exe`
 or Interception when using key names according to the browser `event.code`.
 The default `kanata.exe` does not do mappings according to the browser `event.code`
 key names.
+
+NOTE: On macOS, the ISO "#" key to the left of Enter reports
+`event.code` as `Backslash` in the browser, but the operating system
+delivers it to kanata as a distinct HID usage that the regular
+`\`/`Backslash` name does not match. Use the name `non_us_pound`
+(aliases: `NonUSPound`, `nuhs`) for that physical key on macOS. If
+you want the same config to work on Linux as well, pair this with
+`doflocalkeys-linux` to map evdev code 43 to the same name.
 
 [[doflocalkeys]]
 === doflocalkeys
@@ -492,7 +517,7 @@ keyboard tester in the kanata repository will give the correct number
 in the `code: <number>` section.
 (https://github.com/jtroo/kanata/releases/tag/win-keycode-tester-v0.3.0[prebuilt binary])
 
-In Windows uning `winIOv2`, the winIOv2 executable variant
+In Windows using `winIOv2`, the winIOv2 executable variant
 will give the correct number in the `code: <number>` section.
 
 In Windows using Interception, the interception version of the keyboard tester
@@ -534,10 +559,14 @@ This might be useful
 if you are only mapping a few keys in dofsrc
 instead of most of the keys on your keyboard.
 
-By default, keys excluded from `dofsrc` will not work in various scenarios.
+By default, keys excluded from `dofsrc`
+and that aren't found in any `doflayermap` input position
+will not work in various scenarios.
 Some examples:
 
-- The early hold for prior `+tap-hold-press+` actions will not
+- The early hold for prior `+tap-hold-press+` actions will not activate early
+- Unprocessed keys will be sent
+  before a tap-hold key finishes evaluating tap vs. hold
 - Prior `+one-shot+` actions will not be released
 - `fork` and `switch` logic will not see the key
 
@@ -694,6 +723,9 @@ Similar to how `dofalias` works,
 where the first item in the pair is the variable name
 and the second item is a string or list.
 Variables are allowed to refer to previously defined variables.
+A variable must not refer to itself,
+either directly or through other variables;
+such a cycle is reported as a configuration error.
 
 Variables can be used to substitute most values.
 Some notable exceptions are:
@@ -1319,7 +1351,7 @@ as part of `multi`.
 
 **Description**
 
-Within `multi` you can use include `reverse-release-order`
+Within `multi` you can use `reverse-release-order`
 to do what the action states: reverse the typical release order from
 if you have multiple keys in multi.
 
@@ -1406,7 +1438,7 @@ The mouse button actions are:
 * `mbck`: backward mouse button
 
 The mouse button will be held while the key mapped to it is held.
-Only on Linux and Windows,
+On Linux, Windows, and macOS,
 the above actions are also usable in `dofsrc`
 to enable remapping specified mouse actions in your layers,
 like you would with keyboard keys.
@@ -1473,7 +1505,7 @@ to remap scroll events as if they were keys,
 corresponding to up, down, left, right respectively:
 `mwu`, `mwd`, `mwl`, `mwr`.
 
-The remapping of mouse events is only effective on Linux and Windows.
+The remapping of mouse button and wheel events is effective on Linux, Windows, and macOS.
 
 NOTE:
 On Windows, the Kanata process must be restarted
@@ -1481,6 +1513,11 @@ for it to begin or to stop handling mouse events;
 changing dofsrc then live-reloading will not
 begin handling mouse events
 if dofsrc previously did not have any mouse events in dofsrc.
+On macOS, live-reload can install the mouse event tap on the fly
+when a new config introduces mouse keys, but stopping the tap
+once installed still requires a restart.
+Mouse input on macOS requires Accessibility or Input Monitoring
+permission in System Settings > Privacy & Security.
 
 **Description**
 
@@ -1698,6 +1735,21 @@ WARNING: Due to the nature of pixels being whole numbers, some values such as
 )
 ----
 
+The action `mousewheel-speed` does the same for the mouse wheel. While the key is
+pressed, the scroll distance of `mwheel` and `mwheel-accel` actions, as well as
+gamepad scrolling, is scaled by the given percentage. This also applies to
+scrolling that is already in progress, and the acceleration state of
+`mwheel-accel` is unaffected.
+
+.Example:
+[source]
+----
+(dofalias
+  wfst (mousewheel-speed 200)
+  wslw (mousewheel-speed 50)
+)
+----
+
 [[mouse-all-actions-example]]
 ==== Mouse all actions example
 
@@ -1842,11 +1894,11 @@ This is also the variant selected by the name `one-shot`.
 
 | `+one-shot-press-pcancel+`
 | End on the first press of another key
-  or on re-press of another active one-shot key
+  or on re-press of this key, or of another active one-shot key
 
 | `+one-shot-release-pcancel+`
 | End on the first release of a newly pressed key
-  or on re-press of another active one-shot key.
+  or on re-press of this key, or of another active one-shot key.
 |===
 
 Other items:
@@ -1979,7 +2031,7 @@ Example:
 **Reference**
 
 The `tap-hold` action lets you activate different actions
-depending it a key is tapped or held.
+depending if a key is tapped or held.
 
 .Syntax:
 [source]
@@ -2015,6 +2067,10 @@ results in `$tap-action` activating.
 (tap-hold-release-tap-keys-release $tap-repress-timeout $hold-timeout $tap-action $hold-action $tap-trigger-keys-on-press $tap-trigger-keys-on-press-then-release)
 (tap-hold-except-keys $tap-repress-timeout $hold-timeout $tap-action $hold-action $tap-keys)
 (tap-hold-tap-keys $tap-repress-timeout $hold-timeout $tap-action $hold-action $tap-keys)
+(tap-hold-keys $tap-repress-timeout $hold-timeout $tap-action $hold-action [options...])
+(tap-hold-opposite-hand $timeout $tap-action $hold-action [options...])
+(tap-hold-opposite-hand-release $timeout $tap-action $hold-action [options...])
+(tap-hold-order $tap-repress-timeout $buffer-ms $tap-action $hold-action [options...])
 ----
 
 [cols="1,2"]
@@ -2052,7 +2108,7 @@ is pressed then released before hold activates.
 
 | `tap-hold-except-keys`
 | The `$tap-keys` parameter is a list of key names.
-Activates $tap-action if a key within $tap-keys is pressed
+Activates `$tap-action` if a key within `$tap-keys` is pressed
 or if the action key is released before hold timeout.
 No key is ever output until the action key is released
 or another key is pressed,
@@ -2065,12 +2121,52 @@ Unlike `tap-hold-release-keys`, does NOT activate `$hold-action` early
 when other keys are pressed and released.
 Waits for full `$hold-timeout` before activating `$hold-action`.
 This is useful for home row mods where fast typing should not trigger modifiers.
+
+| `tap-hold-keys`
+| A flexible tap-hold variant with named key list options.
+Options are: `(tap-on-press <keys...>)` activates `$tap-action` early if a listed key is pressed;
+`(tap-on-press-release <keys...>)` activates `$tap-action` early if a listed key is pressed then released;
+`(hold-on-press <keys...>)` activates `$hold-action` early if a listed key is pressed.
+For any other key: if that key is pressed and released while this key is waiting,
+`$hold-action` is triggered early (PermissiveHold behavior).
+All list options are optional.
+
+| `tap-hold-opposite-hand`
+| Resolves to `$hold-action` when a key from the opposite hand (per `dofhands`) is pressed.
+Requires a `dofhands` directive. Supports list-form options for fine-grained control.
+See <<dofhands and tap-hold-opposite-hand>> below.
+
+| `tap-hold-opposite-hand-release`
+| Like `tap-hold-opposite-hand` but waits for the interrupting key to be pressed AND released
+before committing. This avoids misfires on fast same-hand rolls where keystrokes briefly overlap.
+Requires a `dofhands` directive. Supports the same options as `tap-hold-opposite-hand`.
+
+| `tap-hold-order`
+| Resolves purely by key release order, with no timeout.
+If the tap-hold key is released before the other key, activates `$tap-action`;
+if the other key is released first (while the tap-hold key is still held), activates `$hold-action`.
+`$buffer-ms` is a grace period after the tap-hold key is pressed during which
+release-order logic is ignored so that fast typing resolves as tap.
+Optionally, `(require-prior-idle <ms>)` can short-circuit to tap when a different key
+was pressed within that many milliseconds before the tap-hold key;
+`require-prior-idle` checks prior typing activity before release-order logic begins,
+whereas `buffer-ms` creates an unconditional tap-only window after the key is pressed.
+This option is available on all tap-hold variants; see <<tap-hold-require-prior-idle>>.
 |===
+
+All `tap-hold` variants support an optional trailing `(require-prior-idle <ms>)` option
+to override the global <<tap-hold-require-prior-idle>> setting for that specific action.
+Use `(require-prior-idle 0)` to disable idle detection for a specific key.
+
 **Description**
 
 The `+tap-hold+` action allows you to have one action/key for a "tap" and a
 different action/key for a "hold". A tap is a rapid press then release of the
 key whereas a hold is a long press.
+
+NOTE: for more discussion on tap-hold,
+you may want to have a look at this GitHub discussion:
+https://github.com/jtroo/kanata/discussions/1455[link to discussion].
 
 The action takes 4 parameters in the listed order:
 
@@ -2201,6 +2297,12 @@ It accepts a second list that activates the eager tap
 if the any key listed within is pressed then released;
 as opposed to only on a press.
 
+The keys in the 5th and 6th parameters correspond to the physical input keys,
+or in other words the key that corresponds to `dofsrc`.
+This is in contrast to the `fork` and `switch` actions
+which operates on outputted keys, or in other words the outputs
+that are in `doflayer`, `dofalias`, etc. for the corresponding `dofsrc` key.
+
 .Example:
 [source]
 ----
@@ -2255,6 +2357,61 @@ or in other words the key that corresponds to `dofsrc`.
   ath (tap-hold-tap-keys 200 200 a lsft (s d f))
 )
 ----
+
+==== dofhands and tap-hold-opposite-hand
+
+`dofhands` assigns physical keys to `left` / `right` hand groups.
+`tap-hold-opposite-hand` uses this to resolve hold when the next key
+is on the opposite hand — reducing misfires compared to manual key lists.
+
+[source]
+----
+(dofhands
+  (left  q w e r t a s d f g z x c v b)
+  (right y u i o p h j k l ; n m , . /))
+
+(dofalias
+  fctl (tap-hold-opposite-hand 180 f lctl))
+----
+
+`dofhands` rules: at most one block; each group (`(left ...)`/`(right ...)`) at most once;
+a key cannot appear in both groups; partial definitions (only one hand) are allowed;
+unlisted keys have no hand assignment.
+
+`tap-hold-opposite-hand` takes `$timeout $tap-action $hold-action` followed by
+optional option lists. Most use `(name value)`, while `neutral-keys` uses
+followup key atoms: `(neutral-keys spc tab ...)`.
+It requires `dofhands` to be defined.
+Internally it uses the same `HoldTapConfig::Custom` machinery as `tap-hold-release-keys`.
+
+[cols="1,1,1,2"]
+|===
+| Option | Values | Default | Description
+
+| `(timeout <value>)` | `tap`, `hold` | `tap` | Action when hold timeout elapses (optimized for home-row-mod behavior).
+| `(same-hand <value>)` | `tap`, `hold`, `ignore` | `tap` | Action when a same-hand key is pressed.
+| `(neutral-keys key ...)` | one or more key names | (empty) | Keys treated as neutral, overriding their `dofhands` assignment.
+| `(neutral <value>)` | `tap`, `hold`, `ignore` | `ignore` | Action when a `neutral-keys` key is pressed.
+| `(unknown-hand <value>)` | `tap`, `hold`, `ignore` | `ignore` | Action when a key not in `dofhands` is pressed.
+| `(require-prior-idle <ms>)` | `0`–`65535` | (disabled) | If a key was pressed within this many ms before the tap-hold key, resolve as tap immediately. Useful for avoiding accidental holds during fast typing.
+| `(tap-repress-timeout <ms>)` | `0`–`65535` | `0` | If the same key is re-pressed within this many ms after a tap, immediately tap again instead of entering the hold decision. `0` disables (every press enters the hold decision). See <<tap-hold,tap repress timeout>> for details.
+|===
+
+When a value is `ignore`, that key press is skipped and the action
+waits for the next key or timeout.
+
+Example with options:
+[source]
+----
+(dofalias
+  fctl (tap-hold-opposite-hand 180 f lctl
+    (same-hand ignore)
+    (timeout hold)
+    (neutral-keys spc tab)
+    (neutral tap)))
+----
+
+See `cfg_samples/opposite-hand-hrm.kbd` for a full working example.
 
 [[macro]]
 === macro
@@ -2315,13 +2472,23 @@ This means that with `+macro+` you can have some letters capitalized and others
 not. This is not possible with `+multi+`.
 
 The `+macro+` action accepts one or more keys, some actions, chords, and delays
-(unit: ms).  It also accepts a list prefixed with <<output-chordscombos,output chord>>
+(unit: ms). It also accepts a list prefixed with <<output-chordscombos,output chord>>
 modifiers where the list is subject to the aforementioned restrictions.
 
 IMPORTANT: The number keys `0-9` will be parsed as millisecond delays
 whereas in other contexts they would be parsed as key names.
 To use the numbered keys they must be aliased
 or otherwise use the key names `Digit0-Digit9`.
+
+Keys may also be prefixed with `+d:+` to mean: "down only" (a.k.a. "press only")
+or `+u:+` to mean "up only" (a.k.a. "release only").
+
+IMPORTANT: A key that is pressed down by a macro will remain pressed
+even if the macro ends with no release, e.g. `(macro d:$key)`.
+This key can be released by another macro action that releases it,
+e.g. `(macro u:$key)` or with the action `(release-key $key)`.
+Notably pressing and releasing the same key on your keyboard
+will not release the pressed macro key.
 
 Up to 4 macros can be active at the same time.
 
@@ -2360,6 +2527,10 @@ needs the delay of `5` to work correctly.
   ;; alt-tab(x3) and alt-shift-tab(x3) with macro
   tfd (macro A-(tab 200 tab 200 tab))
   tbk (macro A-S-(tab 200 tab 200 tab))
+
+  ;; Maybe you use F24 as some "special" modifier by another external program.
+  ;; You can wrap some characters within the same macro with F24 and others not.
+  m24 (macro a b d:f24 c d e u:f24 f g)
 )
 ----
 
@@ -2705,6 +2876,42 @@ rather than all modifiers.
 )
 ----
 
+[[suppress-keys]]
+=== suppress-keys
+
+**Reference**
+
+The `suppress-keys` action applies temporary suppression of the configured keys.
+When suppression is activated, release events will be sent for any key
+that is listed and that is currently pressed.
+When the suppress action is released,
+press events will be sent for any suppressed keys are still pressed.
+
+.Syntax:
+[source]
+----
+(suppress-keys $key1 $key2 ... $keyN)
+----
+
+**Description**
+
+The `suppress-keys' action triggers temporary release of the configured keys.
+The concept is similar to <<unshift>> and <<unmod>>.
+Unlike those actions, `suppress-keys` does not contain separate parameters for
+suppressed keys vs. added keys;
+the configuration is only for suppressed keys.
+If on a single action you wish to suppress a key while also activating different keys,
+use `suppress-keys` within `multi`.
+
+.Example:
+[source]
+----
+(dofalias
+  ;; This example is equivalent to unshift
+  uns (multi (suppress-keys lsft rsft) a)
+)
+----
+
 [[fork]]
 === fork
 
@@ -2797,6 +3004,8 @@ if any of the items evaluates to true.
 (input-history $input-type $key-name $input-recency)
 (layer      $layer-name)
 (base-layer $layer-name)
+(device-history $device-id $device-recency)
+(cmd-exit   $exit-code)
 ----
 
 [cols="1,4"]
@@ -2840,7 +3049,27 @@ The max recency is 8.
 | `base-layer`
 | Evaluates to true if the most-recently-switched-to layer
 from a `layer-switch` action matches `$layer-name`.
+
+| `device-history`
+| Evaluates to true if the device in the `$device-recency` slot
+matches `$device-id`. A recency of 1 is the most recent device
+that sent an event. The max recency is 8.
+Device IDs are defined via <<dofinputdevices,`dofinputdevices`>>.
+Currently supported on macOS only.
+
+| `cmd-exit`
+| Requires a binary compiled with `cmd` enabled.
+| Evaluates to true if the process exit code of the most recent `init-cmd` matches `$exit-code`.
+  The `$exit-code` parameter must be a 32 bit signed integer.
 |===
+
+.Syntax of optional `switch` argument `init-cmd`:
+[source]
+----
+(switch
+  (init-cmd $binary $arg1 $arg2 ... $argN)
+  $logic-check1 $action1 $post-activate1 ...)
+----
 
 **Description**
 
@@ -3103,6 +3332,28 @@ if `layer-switch` has never been activated.
 )
 ----
 
+==== `init-cmd` and `cmd-exit`
+
+With a <<cmd,cmd-enabled>> Kanata variant
+you have access to the `init-cmd` optional switch parameter
+which goes before the normal switch syntax.
+This will execute a program synchronously,
+blocking the rest of Kanata's execution until it completes.
+What this enables is later use of `cmd-exit` logic item
+which can output different actions based on which exit code is returned by the command.
+
+.Example:
+[source]
+----
+(dofalias
+  my-switch-with-cmd (switch
+    (init-cmd powershell.exe -c "if (-not (Test-Path 'myfile')) { exit 1 }")
+    ((cmd-exit 0)) a break
+    ((cmd-exit 1)) b break
+    () c break
+  ))
+----
+
 
 [[cmd]]
 === cmd
@@ -3272,6 +3523,9 @@ Messages are sent as newline-terminated JSON in the format:
 ----
 {"MessagePush":{"message":"your-message-here"}}
 ----
+
+Clients receive these messages by default.
+A client that sends `Subscribe` receives them only if the list includes `MessagePush`.
 
 Compared to the <<cmd>> action, `push-msg` offers:
 
@@ -3502,6 +3756,240 @@ you may want to adjust <<override-release-on-activation>> in `dofcfg`.
 )
 ----
 
+[[dofoverridesv2]]
+=== dofoverridesv2
+
+There is a more recent version of dofoverrides that offers more customizability.
+Instead of 2 list items per override entry,
+`dofoverridesv2` mandates 4, though the extra 2 can be empty.
+
+You cannot have both a v1 and v2 of `dofoverrides` at the same time.
+
+The 3rd item is an "exclude modifiers list" which is composed of modifier key names
+(such as `lctl`, `lalt`) that, if held, will disable the override from activating.
+
+NOTE: if all excluded list modifiers are released while the
+override input is still active, the override will activate.
+You can avoid this by ensuring to always release the non-modifier key
+before releasing any modifiers.
+
+The 4th item is an "exclude layers" list which is composed of layer names
+that while active as the most recent `layer-switch` or `layer-while-held`,
+will disable the override from activating.
+
+NOTE: if the layer changes while the override input is still active,
+the override will activate.
+
+.Example:
+[source]
+----
+(dofoverridesv2
+  ;; lctl+a will become lalt+9
+  ;; except when lsft is held or other-layer is active.
+  (lctl a) (lalt 9) (lsft) (other-layer))
+
+  ;; lctl+b will always become lalt+0
+  (lctl b) (lalt 0) () ()
+)
+----
+
+[[templates]]
+== Templates
+
+The top-level configuration item `doftemplate`
+declares a template that can be expanded multiple times
+via the list item `template-expand`.
+The short form of `template-expand` is `t!`.
+
+The parameters to `doftemplate` in order are:
+
+* Template name
+* List of template variables
+* Template content (any combination of lists / strings)
+
+Within the template content, variable names prefixed with `$`
+will be substituted with the expression passed into `template-expand`.
+
+The list item `template-expand` can be placed as a top-level list
+or within another list.
+Its parameters in order are:
+
+* template name
+* parameters to substitute into the template
+
+NOTE: Template expansion happens after file includes and before any other parsing.
+One consequence of this early parsing is that variables defined in `dofvar`
+are **not** substituted when used inside of `template-expand`.
+This has consequences for conditional content, e.g. with `if-equal`.
+This is discussed further in Example 5.
+
+Example 1:
+
+In a simple example, let's say you wanted to set a large group of keys
+to do something different when you're holding alt. Yes, this could also
+be handled with remapping alt to a layer shift, but there are cases where
+you wouldn't want this. Rather than retyping the code with `fork` and
+`unmod` (to release alt) a bunch of times, you could template it like so:
+[source]
+----
+(doftemplate alt-fork (original-action new-action)
+  (fork $original-action (multi (unmod (ralt lalt) nop0) $new-action) (lalt ralt))
+)
+(dofsrc 1 2 3)
+(dofalias fn1 (template-expand alt-fork 1 f1))
+;; Templates are a simple text substitution, so the above is exactly equivalent to:
+;; (dofalias fn1 (fork 1 (multi (unmod (ralt lalt) nop0) f1) (lalt ralt)))
+(dofalias fn2 (template-expand alt-fork 2 f2))
+;; You can use t! as a short form of template-expand
+(dofalias fn3 (t! alt-fork 3 f3))
+(doflayer default @fn1 @fn2 @fn3)
+----
+
+.Example 2:
+[source]
+----
+(dofvar chord-timeout 200)
+(dofcfg process-unmapped-keys yes)
+
+;; This template defines a chord group and aliases that use the chord group.
+;; The purpose is to easily define the same chord position behaviour
+;; for multiple layers that have different underlying keys.
+(doftemplate left-hand-chords (chordgroupname k1 k2 k3 k4 alias1 alias2 alias3 alias4)
+  (dofalias
+    $alias1 (chord $chordgroupname $k1)
+    $alias2 (chord $chordgroupname $k2)
+    $alias3 (chord $chordgroupname $k3)
+    $alias4 (chord $chordgroupname $k4)
+  )
+  (dofchords $chordgroupname $chord-timeout
+    ($k1) $k1
+    ($k2) $k2
+    ($k3) $k3
+    ($k4) $k4
+    ($k1 $k2) lctl
+    ($k3 $k4) lsft
+  )
+)
+
+(template-expand left-hand-chords qwerty a s d f qwa qws qwd qwf)
+;; t! is short for template-expand
+(t! left-hand-chords dvorak a o e u dva dvo dve dvu)
+
+(dofsrc a s d f)
+(doflayer dvorak @dva @dvo @dve @dvu)
+(doflayer qwerty @qwa @qws @qwd @qwf)
+----
+
+.Example 3:
+[source]
+----
+;; This template defines a home row that customizes a single key's behaviour
+(doftemplate home-row (j-behaviour)
+  a s d f g h $j-behaviour k l ; '
+)
+
+(dofsrc
+  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
+  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
+       ;; usable even inside dofsrc
+  caps (t! home-row j)                            ret
+  lsft z    x    c    v    b    n    m    ,    .    /    rsft
+  lctl lmet lalt           spc            ralt rmet rctl
+)
+
+(doflayer base
+  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
+  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
+                                 ;; lists can be passed in too!
+  caps (t! home-row (tap-hold 200 200 j lctl))    ret
+  lsft z    x    c    v    b    n    m    ,    .    /    rsft
+  lctl lmet lalt           spc            ralt rmet rctl
+)
+----
+
+=== if-equal
+
+Within a template you can use the list item `if-equal`
+to have conditionally-used items within a template.
+
+It accepts a minimum of 2 parameters.
+The first two parameters must be strings and are compared
+against each other.
+If they match, the following parameters are inserted into
+the template in place of the `if-equal` list.
+Otherwise if the strings do not match
+then the whole `if-equal` list is removed from the template.
+
+.Example 4:
+----
+(doftemplate home-row (version)
+  a s d f g h
+  (if-equal $version v1 j)
+  (if-equal $version v2 (tap-hold 200 200 j lctl))
+   k l ; '
+)
+
+(dofsrc
+  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
+  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
+  caps (template-expand home-row v1)                            ret
+  lsft z    x    c    v    b    n    m    ,    .    /    rsft
+  lctl lmet lalt           spc            ralt rmet rctl
+)
+
+(doflayer base
+  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
+  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
+  caps (template-expand home-row v2)                            ret
+  lsft z    x    c    v    b    n    m    ,    .    /    rsft
+  lctl lmet lalt           spc            ralt rmet rctl
+)
+----
+
+Similar to `if-equal` are three more conditional operators for templates:
+
+* `if-not-equal`
+** the content is used if the first two string parameters are not equal
+* `if-in-list`
+** the content is used if the first string parameter exists in
+the second list-of-strings parameter
+* `if-not-in-list`
+** the content is used if the first string parameter does not exist in
+the second list-of-strings parameter
+
+.Example 5:
+----
+;; dofvar is parsed AFTER template expansion occurs.
+(dofvar a hello)
+
+(doftemplate template1 (var1)
+  a (if-equal hello $var1 b) c
+)
+
+;; Below will expand to: `a c` because the string
+;; $a itself is compared against the string hello
+;; and they are not equal.
+(template-expand template1 $a)
+
+(doftemplate template2 (var1)
+  a (if-equal $a $var1 b) c
+)
+
+;; Below will expand to: `a b c` because the string
+;; $a is compared against the string $a and they are equal.
+;; But note that the variable $a is still not substituted
+;; with its dofvar value of: hello.
+(template-expand template2 $a)
+----
+
+[[concat-in-doftemplate]]
+=== concat in doftemplate
+
+Like <<concat-in-dofvar,concat in dofvar>>,
+a list beginning with `concat` within the content of `doftemplate`
+will be replaced with a single string that consists of
+all the subsequent items in the list concatenated to each other.
+
 == Include other files[[include]]
 
 The `include` optional configuration item
@@ -3700,9 +4188,509 @@ activated by a chord.
 )
 ----
 
-
 NOTE: Also see <<input-chords,v1 chords>>,
 which are configured differently and can be defined per-layer.
+
+[[chordsv2-processing-order]]
+=== Action processing order
+
+The chordsv2 system handles keys before any layer action handling.
+This has a consequence of not entering the delay and interruption flow
+of actions such as `tap-hold-release`.
+
+If you want a chordsv2 action activation to be processed
+by the aforementioned category of actions
+you can move the action into a virtual key
+(see <<virtual-keys>>) and have the chordsv2 action
+press and release the virtual key.
+
+See a sample below that showcases a reusable template.
+
+.Example:
+[source]
+----
+(dofcfg concurrent-tap-hold yes)
+(dofsrc)
+(doflayermap (base)
+  caps (tap-hold-release 0 200 esc lctl))
+
+;; defines a vkey named v-$key, example v-bspc
+;; and an alias @v-bspc that press and and releases the v-key
+;; within on-press and on-release respectively.
+(doftemplate v- (key)
+  (defvirtualkeys (concat v- $key) $key)
+  (dofalias (concat v- $key)
+    (multi (on-press press-vkey (concat v- $key)) (on-release release-vkey (concat v- $key))))
+)
+
+(t! v- bspc)
+(t! v- del)
+(dofchordsv2
+  (j k) @v-bspc 75 first-release ()
+  (s d) @v-del 75 first-release ()
+)
+----
+
+This still does not preemptively enable the chords of any action's
+conditional target layer.
+
+For example: if a chord is disabled in your current layer but enabled in a
+`tap-hold-press` target layer, holding that `tap-hold-press` key does
+not allow your chord to activate unless the layer changes first.
+
+As a workaround, you may define an intermediate layer in which the chord
+is not disabled and activate that layer at the same time as your `tap-hold-press`.
+
+.Example:
+[source]
+----
+(dofcfg concurrent-tap-hold yes)
+(dofsrc)
+
+(doftemplate v- (key)
+  (defvirtualkeys (concat v- $key) $key)
+  (dofalias (concat v- $key)
+    (multi (on-press press-vkey (concat v- $key)) (on-release release-vkey (concat v- $key))))
+)
+
+(doflayermap (base)
+  caps (multi
+         (layer-while-held chords-allowed)
+         (tap-hold-press 150 150 bspc (layer-while-held navigation))
+       )
+)
+
+(doflayermap (navigation)
+	h left j down k up l right
+)
+
+(doflayermap (chords-allowed)
+	;; a blank doflayermap leaves all items transparent, matching your current layer
+)
+
+(t! v- esc)
+(dofchordsv2
+	(j k) @v-esc 50 first-release (base) ;; disabled on base layer
+)
+----
+
+[[dofinputdevices]]
+== dofinputdevices
+
+**Reference**
+
+The optional `dofinputdevices` block maps user-chosen numeric device IDs
+to physical input devices, enabling per-device key mappings via the
+<<switch,`switch`>> action's `(device-history $id $recency)` condition.
+
+.Syntax:
+[source]
+----
+(dofinputdevices
+  $id1 ($matcher1a $matcher1b ...)
+  $id2 ($matcher2a ...)
+  ...
+)
+----
+
+[cols="1,4"]
+|===
+| `$id`
+| An integer from 1-255 used to reference this device in `(device-history $id $recency)` conditions. The value is arbitrary; use `dofvar` to give IDs meaningful names.
+
+| `($matcher ...)`
+| A list of matcher expressions. All matchers within an entry must match for a device to be assigned that ID (AND semantics).
+|===
+
+.Available matchers:
+[cols="1,4"]
+|===
+| `(name "...")`
+| Matches devices whose product name contains the given string.
+
+| `(hash "...")`
+| Matches devices whose hex hash equals the given string.
+Use `kanata --list` to see device hashes.
+
+| `(vendor_id N)`
+| Matches devices with the given USB vendor ID. Valid values: decimal 0-65535, or hex `0x0-0xFFFF`.
+
+| `(product_id N)`
+| Matches devices with the given USB product ID. Valid values: decimal 0-65535, or hex `0x0-0xFFFF`.
+|===
+
+**Description**
+
+`dofinputdevices` is useful when you have multiple keyboards with different
+physical layouts and want to unify their behavior — for example, to remap
+swapped modifier key positions between Ctrl, Meta, and Alt across devices.
+
+The kanata-defined IDs are arbitrary numbers whose only purpose is referencing
+within the `switch` action's `(device-history $id $recency)` condition.
+Using `dofvar` to name them is recommended for readability.
+
+Device history only records press events (not release or repeat).
+If a key is pressed on a device not listed in `dofinputdevices`, the history
+slot will be recorded as "unknown" and will not match any device ID.
+
+.Example:
+[source]
+----
+(dofvar
+  id-AppleInternal 1
+  id-Go60          2
+)
+
+(dofinputdevices
+  $id-AppleInternal ((name "Apple Internal Keyboard"))
+  $id-Go60 ((name "Go60") (vendor_id 0x1D50) (product_id 0x615E))
+)
+
+(dofsrc a)
+(doflayer base
+  (switch
+    ((device-history $id-AppleInternal  1)) x break
+    ((device-history $id-Go60           1)) y break
+    () a break))
+----
+
+In this example, pressing `a` on the internal keyboard outputs `x`,
+pressing `a` on the Go60 outputs `y`, and pressing `a` on any other
+device outputs `a`.
+
+NOTE: Device IDs are matched at startup. Devices plugged in after kanata
+starts will not be recognized. Live reload does not re-read device mappings.
+
+NOTE: Currently supported on macOS only. Linux support is planned.
+
+[[dofgamepad]]
+== Game controllers
+
+Game controllers can be used as input alongside your keyboard. Controller
+controls become ordinary kanata inputs, so everything you already know works
+on them: layers, `tap-hold`, chords, macros, overrides and aliases.
+
+Game controller support is built into kanata. Building on Linux needs the udev
+development headers (`libudev-dev` on Debian and Ubuntu, `systemd-devel` on
+Fedora), because the backend uses `libudev`. Static musl packaging needs a
+distribution-specific answer for that native dependency.
+
+=== A minimal example
+
+Buttons and the d-pad need no projections beyond `dofsrc`, plus a `dofgamepad`
+declaration to start the controller backend. It may be empty:
+
+....
+(dofgamepad)
+(dofsrc pad-south pad-east pad-l1 pad-dpad-up)
+(doflayer base
+  spc
+  esc
+  (layer-while-held nav)
+  up)
+....
+
+Controller names are *positional*, not printed on the pad. `pad-south` is
+always the lower face button, so the same configuration works on a DualSense,
+an Xbox pad and a Switch Pro controller without edits — even though those
+three print `✕`, `A` and `B` on that button. Familiar aliases such as
+`pad-cross` and `pad-a` name the same control and are always accepted: they are
+one control, not three, so there is no vendor or profile setting to get wrong.
+
+=== dofgamepad
+
+Every controller configuration requires a `dofgamepad` declaration, even an
+empty one: the declaration is what starts the controller backend.
+Mapped `pad-*` input without one is a configuration error.
+The declaration describes how physical readings project onto controls; it
+never names an output key, so what a projected control does stays in your
+layers where it can differ per layer.
+
+....
+(dofgamepad
+  (stick left  (digital (mode 4way) (debounce 8)))
+  (stick right (mouse (deadzone 0.12) (speed 1200)))
+  (dpad        (digital (mode 8way) (socd neutral)))
+  (trigger right (threshold 0.30) (scroll down (speed 30))))
+
+(dofsrc pad-lstick-up pad-lstick-down pad-lstick-left pad-lstick-right pad-r2)
+(doflayer base w s a d lsft)
+....
+
+Only one `dofgamepad` is allowed, and every item in it is optional.
+
+==== (device N)
+
+Restricts the declaration to one <<dofinputdevices,`dofinputdevices`>> entry.
+Without it, every connected controller feeds the same controls, which is what
+a single-controller setup wants. Controllers are matched on `name`,
+`vendor_id` and `product_id`; `hash` is a keyboard-only matcher and is
+reported as unsupported.
+
+....
+(dofinputdevices
+  1 ((name "DualSense Wireless Controller") (vendor_id 0x054c)))
+(dofgamepad (device 1) (stick left (digital)))
+....
+
+With more than one controller connected and no `(device ...)`, controllers
+are merged: a control is pressed while any controller holds it, and released
+when the last one lets go.
+
+[[gamepad-directional]]
+==== (stick left|right ...) and (dpad ...)
+
+The two sticks and the d-pad are the same kind of thing — a control that
+points a direction — so they take the same projections. A d-pad is a stick
+that only knows nine positions.
+
+A control may take more than one projection at a time. A stick can drive the
+pointer, turn the wheel, and press a key at full deflection: each projection
+reads the same value without disturbing the others.
+
+[cols="1,4"]
+|===
+| Projection | Meaning
+
+| `(digital ...)`
+| Threshold crossings press `pad-lstick-*`, `pad-rstick-*` or `pad-dpad-*`.
+  On a d-pad this is the default and needs no projection item.
+
+| `(mouse ...)`
+| The control moves the pointer.
+
+| `(scroll ...)`
+| The control turns the scroll wheel.
+
+| `off`
+| The control does nothing. This is the default for both sticks.
+|===
+
+`digital` takes:
+
+[cols="1,4"]
+|===
+| Option | Meaning
+
+| `(mode 4way)`
+| Default. A diagonal presses two cardinal controls, the way holding two keys
+  does. Use for WASD-style movement.
+
+| `(mode 8way)`
+| A diagonal presses one dedicated control (`pad-lstick-upleft` and friends)
+  instead of its two components. A straight push still presses its cardinal,
+  so all eight directions are usable.
+
+| `(socd ...)`
+| What to do when both directions of an axis are asserted. See
+  <<gamepad-socd,SOCD>>.
+
+| `(threshold 0.50)`
+| Fraction of *physical* deflection at which a direction presses. Nothing else
+  — no deadzone, no curve — can move this point. Not accepted on a d-pad,
+  whose contacts are digital before they reach kanata.
+
+| `(debounce 8)`
+| Require an analog reading to remain on its new side of the threshold for this
+  many milliseconds before pressing or releasing. Default `0` acts
+  immediately. Use this to ignore a noisy threshold crossing; it adds the same
+  delay to both edges. Not accepted on a d-pad.
+|===
+
+A digital projection has no `deadzone`, and does not need one — the
+threshold already is one. `debounce` only decides when a crossing becomes an
+edge; it never shifts that threshold.
+
+`mouse` and `scroll` take:
+
+[cols="1,4"]
+|===
+| Option | Meaning
+
+| `(deadzone 0.15)`
+| Radius below which the control reads as at rest, `0`–`1`. Default `0.15`.
+  Applied radially and rescaled, so the first movement past the edge produces
+  the smallest output rather than jumping, and a stick at a hardware corner is
+  normalised to the rim rather than outrunning a straight push.
+
+| `(speed 1200)`
+| Pixels (or wheel notches) per second at full deflection. Using a real-world
+  rate keeps the setting meaningful even though kanata samples it every 1 ms.
+  Defaults to 1000 for `mouse` and 30 for `scroll`.
+
+| `(curve cubic)`
+| `linear`, `quadratic` or `cubic`. Steeper curves give finer control near
+  center and full speed at the rim. Default `cubic` for mouse, `linear` for
+  scroll.
+
+| `(invert-x yes)` / `(invert-y yes)`
+| Flip an axis. `mouse` inverts Y by default, so pushing the stick away moves
+  the pointer up the screen.
+|===
+
+Fractional movement accumulates between ticks, so a speed slow enough to move
+less than one pixel per tick still moves, and the average rate stays exact.
+
+Pointing a d-pad at `mouse` or `scroll` gives movement at a constant rate,
+since its contacts are always at full deflection.
+
+==== (trigger left|right ...)
+
+`(threshold 0.30)` sets the point at which the trigger presses `pad-l2` /
+`pad-r2`, exactly as it does for a stick. `(debounce 8)` has the same meaning
+there: the trigger must remain across the threshold for eight milliseconds
+before its edge is emitted.
+
+A trigger is a single number rather than a vector, so a continuous projection
+has to be told which way to push:
+
+....
+(dofgamepad (trigger right (scroll down (speed 30))))
+....
+
+The direction is `up`, `down`, `left` or `right`, and the options after it are
+the `mouse` / `scroll` options above. The band still applies, so the same
+trigger can press `pad-r2` at the top of its travel and scroll faster the
+harder it is squeezed.
+
+Most controllers report a trigger twice, once as a button and once as an
+analog axis. Both drive the same control and kanata holds it while either says
+so, so a controller that reports only one still works and one that reports
+both does not fire twice. The d-pad is unified the same way, whether the
+hardware reports it as four contacts or as a hat axis.
+
+==== (button-slot N code)
+
+Controllers have paddles, extra hats and vendor buttons that no portable name
+can describe. `pad-button-0` through `pad-button-15` are user-assignable slots
+for them:
+
+....
+(dofgamepad (button-slot 0 0x2c0))
+(dofsrc pad-button-0)
+(doflayer base f13)
+....
+
+To find the code, run kanata with debug logging and press the control; every
+control kanata cannot name is logged with the number to use here. Codes are
+specific to a device and platform, so a config using them is not portable.
+
+[[gamepad-socd]]
+=== SOCD
+
+A control with independent contacts — a d-pad, or a hitbox-style stick
+replacement — can assert Up and Down at once, and a user can mean it. Games
+generally cannot: an opposed pair reaches them as an impossible chord that
+they read as anything from a dead input to a crash. `(socd ...)` picks what
+kanata does about it:
+
+[cols="1,4"]
+|===
+| Mode | Behaviour
+
+| `off`
+| Default. Both directions reach your layers, because both contacts really
+  are down.
+
+| `neutral`
+| Neither direction survives — the fighting-game convention.
+
+| `last`
+| The most recently pressed direction wins and takes over immediately.
+
+| `first`
+| The direction already held wins; the newcomer waits for it to release.
+
+| `positive`
+| Up and Right always win.
+
+| `negative`
+| Down and Left always win.
+|===
+
+Resolution applies per axis, so a genuine diagonal is never disturbed, and per
+controller — two pads pressing opposite directions is two players, not a
+conflict.
+
+A stick reports each axis as a single signed number, so it can never cross a
+threshold in both directions at once. Kanata rejects `socd` on a stick rather
+than accepting a setting that can never do anything.
+
+=== Controller control names
+
+Buttons, usable in `dofsrc` alongside an empty `(dofgamepad)`:
+
+[cols="1,3"]
+|===
+| Name | Aliases
+
+| `pad-south` `pad-east` `pad-west` `pad-north`
+| `pad-a` `pad-b` `pad-x` `pad-y`, and `pad-cross` `pad-circle`
+  `pad-square` `pad-triangle`
+
+| `pad-c` `pad-z`
+| extra face buttons on six-button pads
+
+| `pad-l1` `pad-r1`
+| `pad-lb` `pad-rb`
+
+| `pad-l2` `pad-r2`
+| `pad-lt` `pad-rt` — the triggers
+
+| `pad-l3` `pad-r3`
+| `pad-lstick` `pad-rstick` — the stick clicks
+
+| `pad-select` `pad-start` `pad-mode`
+| `pad-share` `pad-view` `pad-back`, `pad-options` `pad-menu`,
+  `pad-guide` `pad-home`
+|===
+
+Directions. Each of `pad-dpad-`, `pad-lstick-` and `pad-rstick-` takes the
+eight suffixes `up` `down` `left` `right` `upleft` `upright` `downleft`
+`downright`. `pad-` , `pad-ls-` and `pad-rs-` are shorter forms of the same
+three prefixes.
+
+[cols="1,3"]
+|===
+| Name | Requires
+
+| `pad-dpad-up` … `pad-dpad-right`
+| nothing; a d-pad is digital by default
+
+| `pad-dpad-upleft` … `pad-dpad-downright`
+| `(dpad (digital (mode 8way)))`
+
+| `pad-lstick-*` / `pad-rstick-*`
+| `(stick left \| right (digital ...))`, and `(mode 8way)` for the diagonals
+
+| `pad-button-0` … `pad-button-15`
+| a matching `(button-slot ...)`. `pb0` … `pb15` are shorter aliases.
+|===
+
+Mapping a projected control without its declaration is a configuration error
+naming the line that would fix it, rather than a controller that silently does
+nothing.
+
+=== Limitations
+
+* *Controllers are not seized.* Games and the desktop still receive the
+  controller's input, so kanata adds to it rather than replacing it. This is
+  usually wanted for a controller, but it does mean kanata cannot suppress
+  the original input the way it does for a grabbed keyboard.
+* *No motion or gyro data.* The controller backend exposes none, so there is
+  no way to project a lean onto a key.
+* *On Windows, only XInput-compatible controllers.* The XInput backend is
+  used rather than Windows.Gaming.Input because WGI only delivers input to
+  the focused window, which a background daemon never has.
+* *Adding controller input to a running instance needs a restart.* This means
+  adding `dofgamepad` to a config that had none, adding the first mapped
+  `pad-*` input alongside it, or changing controller selection with
+  `(device N)`. Mapped `pad-*` input without any `dofgamepad` is rejected at
+  parse time. Other changes take effect on live reload.
+* *`process-unmapped-keys` never claims controller inputs.* Controller inputs
+  must be named in `dofsrc`, the same way mouse buttons are.
+* *Controller controls cannot be used as output.* They name a physical control
+  on a pad, not a scancode any operating system can be asked to emit.
 
 [[optional-dofcfg-options]]
 == dofcfg options
@@ -3827,6 +4815,27 @@ while keeping the default behaviour as "no logging" to save on processing,
 so that the `dofcfg` item does not need to be adjusted back and forth
 when experimenting vs. stable usage.
 
+[[log-layer-changes-name-only]]
+=== log-layer-changes-name-only
+
+By default (disabled), the **entire definition** of the layer will be printed to the log.
+Enable this option to only print the **name** of the layer instead.
+
+The default is useful if your config consists mostly of `doflayer`s, as each layer definition can usually be cleanly displayed on a single screen.
+Layers defined with `doflayermap` tend to be much taller, so if your config mostly consists of those, you may not want them to bloat up your log output, and prefer to only see the layer name instead of its full definition.
+
+The `+--log-layer-changes+` command line argument overrides `log-layer-changes` (whether layers are printed) but doesn't touch `log-layer-changes-name-only` (how layers are printed).
+So, you could for example enable `log-layer-changes-name-only` but disable `log-layer-changes` in your config.
+Then, whenever you would use `+--log-layer-changes+`, each layer would be printed with only its name.
+
+.Example:
+[source]
+----
+(dofcfg
+  log-layer-changes-name-only yes
+)
+----
+
 [[delegate-to-first-layer]]
 === delegate-to-first-layer
 
@@ -3856,9 +4865,17 @@ For more context, see https://github.com/jtroo/kanata/issues/435.
 By default `movemouse-accel` actions will track the acceleration
 state for vertical and horizontal axes separately.
 
-When this setting is enabled, `movemouse-accel` will behave exactly like mouse movements in https://qmk.fm[QMK],
+When this setting is enabled, `movemouse-accel` will behave like mouse movements in https://qmk.fm[QMK],
 i.e. the acceleration state of new mouse
 movement actions will be inherited if others are already being pressed.
+
+Reversing direction on an axis (for example switching from
+`movemouse-accel-left` to `movemouse-accel-right`) never carries over the
+speed built up in the direction being reversed out of. If a movement on the
+other axis is still being pressed, the new direction inherits that axis's
+acceleration as usual. Otherwise the acceleration starts over from the
+minimum distance. This matches QMK's behavior after
+https://github.com/qmk/qmk_firmware/issues/4242 was fixed.
 
 .Example:
 [source]
@@ -3987,6 +5004,77 @@ The default (and minimum) value is `5` and the unit is milliseconds.
 )
 ----
 
+[[tap-hold-require-prior-idle]]
+=== tap-hold-require-prior-idle
+
+This configuration applies to all `tap-hold` variants.
+When a different physical key was pressed within the configured number of
+milliseconds before a `tap-hold` key is pressed, the `tap-hold` key will
+immediately resolve as its tap action without entering the waiting state.
+This prevents accidental modifier activations during fast typing.
+The concept is equivalent to ZMK's `require-prior-idle-ms`.
+
+NOTE: For more info, see <<tap-hold>>.
+
+The default value is `0` (disabled) and the unit is milliseconds.
+
+.Example:
+[source]
+----
+(dofcfg
+  tap-hold-require-prior-idle 150
+)
+----
+
+- If you type a normal key and then press a `tap-hold` key within the threshold,
+  the `tap-hold` key immediately outputs its tap action.
+- If the keyboard is idle for longer than the threshold before pressing a `tap-hold` key,
+  normal `tap-hold` behavior applies (waiting state, hold on timeout, etc.).
+- When `tap-hold-require-prior-idle` triggers, the tap action is chosen before any other
+  `tap-hold` configuration (e.g., `tap-hold-opposite-hand`, `concurrent-tap-hold`)
+  is consulted.
+
+==== Per-action override
+
+The global `tap-hold-require-prior-idle` value can be overridden on individual
+`tap-hold` actions using the `(require-prior-idle <ms>)` option.
+This is useful when most keys benefit from idle detection (e.g., home-row mods)
+but specific keys (e.g., a layer-tap key) need immediate activation even during
+fast typing.
+
+The option can be appended to any `tap-hold` variant as a trailing
+`(keyword value)` list:
+
+.Example: disable for a specific key
+[source]
+----
+(dofcfg tap-hold-require-prior-idle 150)
+(dofalias
+  ;; HRMs use the global 150ms threshold
+  a (tap-hold 200 200 a lmet)
+  s (tap-hold 200 200 s lalt)
+  ;; Layer key disables idle detection for immediate activation
+  nav (tap-hold 200 200 tab (layer-toggle nav) (require-prior-idle 0))
+)
+----
+
+.Example: enable for a specific key without a global setting
+[source]
+----
+(dofalias
+  a (tap-hold 200 200 a lmet (require-prior-idle 150))
+)
+----
+
+- `(require-prior-idle 0)` disables the feature for that action,
+  even when a global threshold is set.
+- A non-zero value enables or changes the threshold for that action only.
+- When no per-action override is specified, the global `dofcfg` value is used.
+- Works with all `tap-hold` variants: `tap-hold`, `tap-hold-press`,
+  `tap-hold-release`, `tap-hold-press-timeout`, `tap-hold-release-timeout`,
+  `tap-hold-release-keys`, `tap-hold-except-keys`, `tap-hold-tap-keys`,
+  and `tap-hold-opposite-hand`.
+
 [[override-release-on-activation]]
 === override-release-on-activation
 
@@ -4075,7 +5163,7 @@ the swapped "i" and "o" keys.
 ----
 
 [[mouse-movement-key]]
-=== Linux or Windows-interception only: mouse-movement-key
+=== Linux, macOS, or Windows-interception only: mouse-movement-key
 
 Accepts a single key name.
 When configured, whenever a mouse cursor movement is received,
@@ -4089,6 +5177,9 @@ touchscreens, drawing tablets and some mouse replacement or
 accessibility software, are ignored. Scrolling events and mouse
 buttons are also ignored.
 
+NOTE: On Linux the https://github.com/tompassarelli/glide[Glide project]
+can integrate touchpad gestures with Kanata.
+
 The intended use of these events is to provide a way to automatically
 enable a mouse keys layer while mousing, which can be disabled by a
 timeout or typing on other keys, rather than explicit toggling. see
@@ -4098,10 +5189,14 @@ The `mvmt` key name is specially intended for this purpose.  It has no
 output key mapping and cannot be supplied as an action; however, any
 key may be used.
 
-Supports live reload on Linux, but with Windows-interception, this
+Supports live reload on Linux and macOS. With Windows-interception, this
 option must be present on startup to enable mouse movement event
 collection, so restart is required to enable it. Changing the key name
 is always supported, however.
+
+On macOS, this feature uses the same CGEventTap as the existing mouse
+button input support, and so requires the same Accessibility or Input
+Monitoring permission in System Settings > Privacy & Security.
 
 .Example:
 [source]
@@ -4132,6 +5227,24 @@ is always supported, however.
 (doflayer mouse-layer
   mlft  mmid  mrgt
   @mhld
+)
+----
+
+[[danger-tcp-allow-keylogging]]
+=== danger-tcp-allow-keylogging
+
+With TCP enabled,
+clients can subscribe to events that contain your key outputs.
+To ensure that users understand what they are opting into,
+this is disabled by default.
+Sending key events over TCP can be enabled
+by setting this configuration to: yes.
+
+.Example:
+[source]
+----
+(dofcfg
+  danger-tcp-allow-keylogging yes
 )
 ----
 
@@ -4389,7 +5502,7 @@ The default value is kanata.
 === Linux only: linux-output-device-bus-type
 
 Kanata on Linux needs to declare a "bus type" for its evdev output device.
-The options are `USB` and `I8042`, with the default as `I8042`.
+The options are `USB`, `I8042`, and `virtual`, with the default as `I8042`.
 Using USB can https://github.com/jtroo/kanata/pull/661[break disable-touchpad-while-typing on Wayland].
 But using I8042 appears to break https://github.com/jtroo/kanata/issues/1131[some other scenarios].
 Thus the output bus type is configurable.
@@ -4447,12 +5560,41 @@ Use `kanata -l` or `kanata --list` to list the available keyboards.
   )
 )
 ----
+
+[[macos-only-macos-continue-if-no-devs-found]]
+=== macOS only: macos-continue-if-no-devs-found
+
+By default, kanata will exit with an error if no input devices matching
+the configured include list are found at startup. Setting
+`macos-continue-if-no-devs-found` changes this: kanata keeps running and
+waits for matching devices to connect, then grabs them automatically.
+
+This is useful for Bluetooth or USB keyboards that may not be connected
+at boot time. When the device later appears (e.g. Bluetooth pairs, USB
+plugged in), kanata captures it and begins remapping.
+
+Works with `macos-dev-names-include` and `dofinputdevices`.
+This has no effect with macOS laptops when no device filter is configured
+because the default enumeration always finds the built-in keyboard.
+
+.Example:
+[source]
+----
+(dofcfg
+  macos-dev-names-include ("My BT Keyboard")
+  macos-continue-if-no-devs-found yes
+)
+----
+
 [[windows-only-windows-altgr]]
 === Windows only: windows-altgr
 
-There is an option for Windows to mitigate the strange behaviour of AltGr (ralt)
-if you're using `process-unmapped-keys yes` or have the key in your dofsrc.
-This is applicable for many non-US layouts.
+There is an option for Windows to mitigate the strange behaviour of AltGr
+(key names: `ralt | altgr`) if you're using `process-unmapped-keys yes`
+or have the AltGr key or the Left Control key
+in your `dofsrc` or in any `doflayermap` `$input` position.
+This is applicable for many non-US layouts
+that use AltGr for adding modifier accents to characters.
 You can use one of the listed values to change what kanata does with the key:
 
 * `cancel-lctl-press`
@@ -4461,9 +5603,10 @@ You can use one of the listed values to change what kanata does with the key:
 ** This adds an `lctl` release when `ralt` is released
 
 Without these workarounds,
-you should use `process-unmapped-keys (all-except lctl ralt))`,
-or use `process-unmapped-keys no`
-**and** also omit both `ralt` and `lctl` from `dofsrc`.
+within <<process-unmapped-keys,`dofcfg`>> you should use
+`process-unmapped-keys (all-except lctl ralt))` or `process-unmapped-keys no`
+**and** also omit both `ralt` and `lctl` from `dofsrc`
+and any <<doflayermap,`doflayermap`>> `$input` position.
 
 .Example:
 [source]
@@ -4477,7 +5620,52 @@ For more context, see: https://github.com/jtroo/kanata/issues/55.
 
 NOTE: Even with these workarounds, putting `+lctl+` and `+ralt+` in your dofsrc may not
 work properly with other applications that also use keyboard interception.
-Known application with issues: GWSL/VcXsrv
+Known application with issues: GWSL/VcXsrv.
+In this case it is recommended to ensure the keys are omitted from processing.
+
+NOTE: Even if a workaround is applied in Kanata,
+if you use other LLHOOK-using programs such as
+PowerToys Keyboard Manager or AutoHotKey (AHK),
+you can still experience issues.
+PowerToys has no workaround while with AHK
+you may be able to script your own workaround.
+
+[[windows-only-windows-sync-keystates]]
+=== Windows only: windows-sync-keystates
+
+By default Kanata on Windows without Interception
+has behaviour to check against the Windows operating system
+and try to synchronize known keys where they differ
+between the OS and Kanata.
+This is because of limitations in the Windows keyboard APIs
+where Kanata is not guaranteed to see all events.
+However, likewise due to limitations in the APIs,
+even this sync mechanism is not perfect.
+If the sync behaviour is causing issues, set it to `none`.
+
+You can suspect that issues are happening
+if you see the below message in the Kanata logs:
+
+[source]
+----
+Unexpected keycode is pressed in kanata but not in Windows. Clearing kanata states: SOME_KEY
+----
+
+Options:
+
+* `none`
+* `clear-kanata-states`
+* `clear-kanata-and-os-states`
+
+The default is `clear-kanata-states`.
+
+.Example:
+[source]
+----
+(dofcfg
+  windows-sync-keystates none
+)
+----
 
 === Windows only: windows-interception-mouse-hwid[[windows-only-windows-interception-mouse-hwid]]
 
@@ -4694,6 +5882,7 @@ a non-applicable operating system.
   sequence-input-mode visible-backspaced
   sequence-backtrack-modcancel no
   log-layer-changes no
+  log-layer-changes-name-only no
   delegate-to-first-layer yes
   movemouse-inherit-accel-state yes
   movemouse-smooth-diagonals yes
@@ -4751,6 +5940,75 @@ https://github.com/jtroo/kanata/blob/main/tcp_protocol/src/lib.rs[TCP protocol c
 You may also be interested in the
 https://github.com/jtroo/kanata/blob/main/example_tcp_client/src/main.rs[example client].
 
+==== Command-line client: `kanata msg`
+
+`kanata msg` sends one message to a running kanata and exits.
+It waits until kanata has processed the message
+and exits with a non-zero code if anything failed,
+e.g. an unknown layer or virtual key name,
+which makes it suitable for scripts.
+
+[source]
+----
+kanata msg -p 7070 change-layer nav
+kanata msg -p 7070 act-on-fake-key email-sig tap
+kanata msg -p 7070 reload --skip-wait
+kanata msg -p 7070 --json current-layer
+kanata msg -p 7070 event-stream | jq -c 'select(.LayerChange)'
+----
+
+[cols="1,2"]
+|===
+| Subcommand | Description
+
+| `list-layers`
+| Print the names of all layers, one per line.
+
+| `current-layer`
+| Print the name of the active layer.
+
+| `current-layer-info`
+| Print the configuration text of the active layer.
+
+| `list-fake-keys`
+| Print the names of all virtual keys, one per line.
+
+| `hello`
+| Print the kanata version, protocol version and capabilities.
+
+| `change-layer <NAME>`
+| Change the base layer. Fails if the layer does not exist and lists the available layers.
+
+| `act-on-fake-key <NAME> [ACTION]`
+| Act on a virtual key. `ACTION` is `press`, `release`, `tap` or `toggle` (default `tap`). Fails if the key does not exist.
+
+| `set-mouse <X> <Y>`
+| Move the mouse cursor to an absolute position. Failures are not reported because kanata does not reply to it.
+
+| `reload [--skip-wait]`
+| Reload the current configuration file.
+
+| `reload-next [--skip-wait]`
+| Reload the next configuration file.
+
+| `reload-prev [--skip-wait]`
+| Reload the previous configuration file.
+
+| `reload-num <INDEX> [--skip-wait]`
+| Reload the configuration file at a zero-based index of the `--cfg` list.
+
+| `reload-file <PATH> [--skip-wait]`
+| Reload a configuration file. Relative paths are resolved by the kanata process.
+
+| `event-stream`
+| Print every message from kanata as a JSON line until the connection closes, then exit with a non-zero code.
+|===
+
+Replies are printed as plain text; pass `--json` to print the raw JSON lines instead.
+A reload succeeds only if it finishes successfully within `--timeout-ms` (default 5000).
+With `--skip-wait`, it succeeds as soon as kanata accepts the request.
+Run `kanata msg --help` for all options.
+
 ==== TCP Protocol Overview
 
 The TCP server uses a simple request/response model with JSON messages.
@@ -4800,6 +6058,9 @@ echo '{"ChangeLayer":{"new":"nav"}}' | nc localhost 7070
 [cols="1,2"]
 |===
 | Command | Description
+
+| `{"RequestFakeKeyNames":{}}`
+| Request a list of all defined virtual key names. Server responds with `FakeKeyNames`.
 
 | `{"ActOnFakeKey":{"name":"key-name","action":"Tap"}}`
 | Trigger a virtual key defined in `defvirtualkeys`. Actions: `Press`, `Release`, `Tap`, `Toggle`.
@@ -4896,7 +6157,20 @@ These are sent automatically when events occur:
 
 | `{"Error":{"msg":"error description"}}`
 | Sent when an error occurs processing a command.
+
+| `{"HoldActivated":{"key":"caps"}}`
+| Sent when a tap-hold key transitions to hold state. The `key` field is the physical key name.
+
+| `{"TapActivated":{"key":"a"}}`
+| Sent when a tap-hold key triggers its tap action. The `key` field is the physical key name.
 |===
+
+By default, a client receives `LayerChange`, `ConfigFileReload` and `MessagePush`.
+A client can choose the notifications it receives with
+`{"Subscribe":["LayerChange","MessagePush"]}`.
+The list replaces the current selection; an empty list turns all of them off.
+Valid options are `LayerChange`, `ConfigFileReload`, `MessagePush`, `HoldActivated` and `TapActivated`.
+`HoldActivated` and `TapActivated` require <<danger-tcp-allow-keylogging>>.
 
 ===== Query Responses
 
@@ -4909,6 +6183,9 @@ These are sent in response to client queries:
 | `{"LayerNames":{"names":["base","nav","num"]}}`
 | Response to `RequestLayerNames`. Contains all defined layer names.
 
+| `{"FakeKeyNames":{"names":["email-sig","nav-mode"]}}`
+| Response to `RequestFakeKeyNames`. Contains all defined virtual key names.
+
 | `{"CurrentLayerName":{"name":"base"}}`
 | Response to `RequestCurrentLayerName`. Contains the active layer name.
 
@@ -4916,7 +6193,7 @@ These are sent in response to client queries:
 | Response to `RequestCurrentLayerInfo`. Contains the layer name and its full configuration text.
 
 | `{"HelloOk":{"version":"1.11.0","protocol":1,"capabilities":[...]}}`
-| Response to `Hello`. Contains server version, protocol version, and supported capabilities.
+| Response to `Hello`. Contains server version, protocol version, and supported capabilities. Includes `hold-activated` and `tap-activated`.
 
 | `{"ReloadResult":{"ok":true}}`
 | Response to reload commands when `wait` was `true`. Indicates whether the config reload succeeded. If timed out, includes `timeout_ms`.
@@ -4952,6 +6229,9 @@ but is very verbose.
 By default, Kanata adds a delay before reading keyboard inputs.
 This helps protect against stale states
 when started from a terminal.
+
+Without this delay, Kanata may interpret any keys you're still holding down when it starts
+as being stuck.
 
 However, this may be undesirable
 when running as a background service.
@@ -4997,6 +6277,24 @@ in case this is an issue impacting you.
 List keyboard names that can be used
 within dofcfg and then exit.
 
+[[args-macos-release-grab-on-lock]]
+=== macOS only - Release grab on lock / user switch: `--release-grab-on-lock`
+
+By default, kanata's keyboard grab on macOS stays active even when
+the screen is locked or another user takes the console via fast user
+switching. This means anyone else at the keyboard (including you on
+the lock-screen prompt) types through your remap.
+
+Pass `--release-grab-on-lock` to make kanata poll its CGSession state
+and release the grab whenever the screen is locked
+(`CGSSessionScreenIsLocked`) or kanata's session loses the console
+(`kCGSSessionOnConsoleKey == false`). The grab is re-acquired once
+kanata's session is back on the console with the screen unlocked.
+
+This is useful on shared Macs where another user's lock-screen
+password or session should not be remapped. Off by default to
+preserve the historical always-grab behavior for single-user setups.
+
 == Advanced features[[advanced-features]]
 [[virtual-keys]]
 === Virtual keys
@@ -5032,6 +6330,11 @@ If the key is already pressed, this does nothing.
 Release the virtual key. If it is not already pressed, this does nothing.
 * `toggle-virtualkey  | toggle-vkey`:
 Press the virtual key if it is not already pressed, otherwise release it.
+
+To release every virtual key that is currently pressed,
+for example after toggling several of them,
+use the standalone action `release-all-virtualkeys` or its short form `release-all-vkeys`.
+Virtual keys that are not pressed are left alone.
 
 A virtual key can be defined in a `defvirtualkeys` configuration entry.
 Configuring this entry is similar to `+dofalias+`,
@@ -5079,10 +6382,11 @@ to only start based on having all keyboard keys be released.
 
   isf (on-idle 1000 tap-vkey sft)
   hfd (hold-for-duration 1000 met)
+  rav release-all-vkeys
 )
 
 (doflayer use-virtual-keys
-  @psf @rsf @tal @mac a s d f @isf @hfd
+  @psf @rsf @tal @mac a s d f @isf @hfd @rav
 )
 ----
 
@@ -5209,9 +6513,17 @@ precisely, the action triggered is:
 There are 10 special keys with names `nop0-nop9` which kanata treats specially.
 Kanata will never send OS events for these keys
 but they can still participate in sequences.
+See an example of using the nop keys below.
 
-See an example of using the nop keys
-alongside templates to define sequences below.
+Additionally useful to note in this example is the use of a template
+to define a sequence and its virtual key in one template expansion,
+with template parameters:
+
+- virtual key name
+- activating key sequence
+- action triggered by sequence activation
+
+This template may be useful to you within your own configuration.
 
 .Example:
 [source]
@@ -5534,203 +6846,6 @@ $env:VAR_NAME = "var_value"
 VAR_NAME=var_value
 ----
 
-[[templates]]
-=== Templates
-
-The top-level configuration item `doftemplate`
-declares a template that can be expanded multiple times
-via the list item `template-expand`.
-The short form of `template-expand` is `t!`.
-
-The parameters to `doftemplate` in order are:
-
-* Template name
-* List of template variables
-* Template content (any combination of lists / strings)
-
-Within the template content, variable names prefixed with `$`
-will be substituted with the expression passed into `template-expand`.
-
-The list item `template-expand` can be placed as a top-level list
-or within another list.
-Its parameters in order are:
-
-* template name
-* parameters to substitute into the template
-
-NOTE: Template expansion happens after file includes and before any other parsing.
-One consequence of this early parsing is that variables defined in `dofvar`
-are **not** substituted when used inside of `template-expand`.
-This has consequences for condtional content, e.g. with `if-equal`.
-This is discussed further in Example 5.
-
-Example 1:
-
-In a simple example, let's say you wanted to set a large group of keys
-to do something different when you're holding alt. Yes, this could also
-be handled with remapping alt to a layer shift, but there are cases where
-you wouldn't want this. Rather than retyping the code with `fork` and
-`unmod` (to release alt) a bunch of times, you could template it like so:
-[source]
-----
-(doftemplate alt-fork (original-action new-action)
-  (fork $original-action (multi (unmod (ralt lalt) nop0) $new-action) (lalt ralt))
-)
-(dofsrc 1 2 3)
-(dofalias fn1 (template-expand alt-fork 1 f1))
-;; Templates are a simple text substitution, so the above is exactly equivalent to:
-;; (dofalias fn1 (fork 1 (multi (unmod (ralt lalt) nop0) f1) (lalt ralt)))
-(dofalias fn2 (template-expand alt-fork 2 f2))
-;; You can use t! as a short form of template-expand
-(dofalias fn3 (t! alt-fork 3 f3))
-(doflayer default @fn1 @fn2 @fn3)
-----
-
-.Example 2:
-[source]
-----
-(dofvar chord-timeout 200)
-(dofcfg process-unmapped-keys yes)
-
-;; This template defines a chord group and aliases that use the chord group.
-;; The purpose is to easily define the same chord position behaviour
-;; for multiple layers that have different underlying keys.
-(doftemplate left-hand-chords (chordgroupname k1 k2 k3 k4 alias1 alias2 alias3 alias4)
-  (dofalias
-    $alias1 (chord $chordgroupname $k1)
-    $alias2 (chord $chordgroupname $k2)
-    $alias3 (chord $chordgroupname $k3)
-    $alias4 (chord $chordgroupname $k4)
-  )
-  (dofchords $chordgroupname $chord-timeout
-    ($k1) $k1
-    ($k2) $k2
-    ($k3) $k3
-    ($k4) $k4
-    ($k1 $k2) lctl
-    ($k3 $k4) lsft
-  )
-)
-
-(template-expand left-hand-chords qwerty a s d f qwa qws qwd qwf)
-;; t! is short for template-expand
-(t! left-hand-chords dvorak a o e u dva dvo dve dvu)
-
-(dofsrc a s d f)
-(doflayer dvorak @dva @dvo @dve @dvu)
-(doflayer qwerty @qwa @qws @qwd @qwf)
-----
-
-.Example 3:
-[source]
-----
-;; This template defines a home row that customizes a single key's behaviour
-(doftemplate home-row (j-behaviour)
-  a s d f g h $j-behaviour k l ; '
-)
-
-(dofsrc
-  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
-  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
-       ;; usable even inside dofsrc
-  caps (t! home-row j)                            ret
-  lsft z    x    c    v    b    n    m    ,    .    /    rsft
-  lctl lmet lalt           spc            ralt rmet rctl
-)
-
-(doflayer base
-  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
-  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
-                                 ;; lists can be passed in too!
-  caps (t! home-row (tap-hold 200 200 j lctl))    ret
-  lsft z    x    c    v    b    n    m    ,    .    /    rsft
-  lctl lmet lalt           spc            ralt rmet rctl
-)
-----
-
-==== if-equal
-
-Within a template you can use the list item `if-equal`
-to have condiditionally-used items within a template.
-
-It accepts a minimum of 2 parameters.
-The first two parameters must be strings and are compared
-against each other.
-If they match, the following parameters are inserted into
-the template in place of the `if-equal` list.
-Otherwise if the strings do not match
-then the whole `if-equal` list is removed from the template.
-
-.Example 4:
-----
-(doftemplate home-row (version)
-  a s d f g h
-  (if-equal $version v1 j)
-  (if-equal $version v2 (tap-hold 200 200 j lctl))
-   k l ; '
-)
-
-(dofsrc
-  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
-  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
-  caps (template-expand home-row v1)                            ret
-  lsft z    x    c    v    b    n    m    ,    .    /    rsft
-  lctl lmet lalt           spc            ralt rmet rctl
-)
-
-(doflayer base
-  grv  1    2    3    4    5    6    7    8    9    0    -    =    bspc
-  tab  q    w    e    r    t    y    u    i    o    p    [    ]    \
-  caps (template-expand home-row v2)                            ret
-  lsft z    x    c    v    b    n    m    ,    .    /    rsft
-  lctl lmet lalt           spc            ralt rmet rctl
-)
-----
-
-Similar to `if-equal` are three more conditional operators for templates:
-
-* `if-not-equal`
-** the content is used if the first two string parameters are not equal
-* `if-in-list`
-** the content is used if the first string parameter exists in
-the second list-of-strings parameter
-* `if-not-in-list`
-** the content is used if the first string parameter does not exist in
-the second list-of-strings parameter
-
-.Example 5:
-----
-;; dofvar is parsed AFTER template expansion occurs.
-(dofvar a hello)
-
-(doftemplate template1 (var1)
-  a (if-equal hello $var1 b) c
-)
-
-;; Below will expand to: `a c` because the string
-;; $a itself is compared against the string hello
-;; and they are not equal.
-(template-expand template1 $a)
-
-(doftemplate template2 (var1)
-  a (if-equal $a $var1 b) c
-)
-
-;; Below will expand to: `a b c` because the string
-;; $a is compared against the string $a and they are equal.
-;; But note that the variable $a is still not substituted
-;; with its dofvar value of: hello.
-(template-expand template2 $a)
-----
-
-[[concat-in-doftemplate]]
-==== concat in doftemplate
-
-Like <<concat-in-dofvar,concat in dofvar>>,
-a list beginning with `concat` within the content of `doftemplate`
-will be replaced with a single string that consists of
-all the subsequent items in the list concatenated to each other.
-
 [[custom-tap-hold-behaviour]]
 === Custom tap-hold behaviour
 
@@ -5783,11 +6898,11 @@ This can simplify launching the app on user login by placing a `.lnk`
 at `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`, show custom icon indicator per config
 
 
-image:https://github.com/jtroo/kanata/blob/main/docs/win-tray/win-tray-screen.png[icon indicator per config,477,129]
+image:https://raw.githubusercontent.com/jtroo/kanata/main/docs/win-tray/win-tray-screen.png[icon indicator per config,477,129]
 
 as well as dynamic icon indicator per layer (might need to click on the gif below to play)
 
-image:https://github.com/jtroo/kanata/blob/main/docs/win-tray/win-tray-layer-change.gif[icon indicator per layer,33,35,opts=autoplay]
+image:https://raw.githubusercontent.com/jtroo/kanata/main/docs/win-tray/win-tray-layer-change.gif[icon indicator per layer,33,35,opts=autoplay]
 
 (see <<windows-only-win-tray>>). It also supports (re)loading configs.
 
@@ -5828,11 +6943,26 @@ Input sequence file format: whitespace insensitive list of `prefix:key` pairs wh
   - `↓`, `d`, `down`, or `press` +
   - `↑`, `u`, `up`, or `release` +
   - `⟳`, `r`, or `repeat` +
+  - `🎭`, `fakekey`, `vk`, or `virtualkey` to activate virtual keys +
+  - `🔀`, `ls`, or `layer-switch` to switch layers +
+
+Virtual key format is `vk:name[:action]`, `fakekey:name[:action]`, or `virtualkey:name[:action]`. +
+When using the emoji prefix, the format is `🎭name[:action]`. Action is one of: +
+  - `press` or `p` (default if omitted) +
+  - `release` +
+  - `tap` or `t` +
+  - `toggle` or `g` +
+Example: `vk:vk_bear:tap` or `🎭vk_bear:tap`. +
+
+Layer switch format is `ls:name` or `layer-switch:name`. +
+When using the emoji prefix, the format is `🔀name`. +
+This switches to the specified layer as the new default layer. +
+Example: `ls:nav` or `🔀nav`. +
 
 And key names are defined in the https://github.com/jtroo/kanata/blob/main/parser/src/keys/mod.rs[str_to_oscode function],
 for example, `1` for the numeric key 1 or `kp1`/`🔢₁` for the keypad numeric key 1
 
-Using unicode symbols `🕐`,`↓`,`↑`,`⟳` allows skipping the `:` separator, e.g., `↓k` ≝ `↓:k` ≝ `d:k`
+Using unicode symbols `🕐`,`↓`,`↑`,`⟳`,`🎭`,`🔀` allows skipping the `:` separator, e.g., `↓k` ≝ `↓:k` ≝ `d:k`
 
 [[zippychord]]
 === Zippychord
@@ -6037,6 +7167,37 @@ dy 2	Tuesday
  w  a	Washington
 gi	git
 gi f p	git fetch -p
+----
+
+[[zippy-change-config]]
+**Changing the configuration at runtime**
+
+The `zippy-change-config` action switches the zippychord dictionary
+and options while kanata runs.
+It takes name-value pairs.
+The names are the `dofzippy` option names
+and `dictionary $zippy-filename`, which replaces the zippy file.
+Only this action uses `dictionary`;
+`dofzippy` keeps its file name as the first item.
+Each name can occur only once.
+Options that the action does not name keep their values from `dofzippy`.
+The action with no pairs goes back to the `dofzippy` configuration.
+A switch discards the zippy state in progress:
+a pending chord, a smart-space and the followups.
+Kanata validates each `zippy-change-config` action
+when it loads the configuration, so `dofzippy` must exist.
+As with `dofzippy`, a dictionary file that does not exist
+gives an empty dictionary.
+A live reload goes back to the `dofzippy` configuration.
+
+.Sample kanata configuration
+[source]
+----
+(dofzippy zippy-en.txt smart-space full)
+(dofalias
+  zen (zippy-change-config)
+  zde (zippy-change-config dictionary zippy-de.txt smart-space add-space-only)
+)
 ----
 
 **Description**
