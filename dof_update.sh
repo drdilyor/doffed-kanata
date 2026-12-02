@@ -25,6 +25,9 @@ for f in *; do
     for name in cfg src local layer alias var seq fakekeys chords aliasenvcond overrides template zippy hands inputdevices gamepad; do
       find $f -type f -print0 | xargs -0 sed -i "s/\bdef$name/dof$name/g"
     done
+    # -- fixup rust code
+    find $f -type f -name '*.rs' -print0 | xargs -0 sed -i "s/\bmod dof/mod def/g"
+    find $f -type f -name '*.rs' -print0 | xargs -0 sed -i -E "s/\bdof([A-Za-z_]*)::/def\1::/g"
   fi
 done
 

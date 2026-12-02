@@ -6,9 +6,9 @@ use kanata_keyberon::action::BooleanOperator::*;
 use std::sync::{Mutex, MutexGuard};
 
 mod ambiguous;
-mod dofcfg;
-mod dofgamepad;
-mod dofhands;
+mod defcfg;
+mod defgamepad;
+mod defhands;
 mod device_detect;
 mod environment;
 mod macros;
@@ -2652,16 +2652,16 @@ fn wintercept_hwids_reject_overlong_cleanly() {
 
     // Exactly HWID_ARR_SZ bytes fit (indices 0..HWID_ARR_SZ).
     let exact = vec!["0"; HWID_ARR_SZ].join(",");
-    super::dofcfg::sexpr_to_hwids_vec(&hwids_expr(exact), label, entry_label)
+    super::defcfg::sexpr_to_hwids_vec(&hwids_expr(exact), label, entry_label)
         .expect("hwid of exactly HWID_ARR_SZ bytes should parse");
 
     // A short hwid parses fine.
-    super::dofcfg::sexpr_to_hwids_vec(&hwids_expr("1, 2, 3".to_string()), label, entry_label)
+    super::defcfg::sexpr_to_hwids_vec(&hwids_expr("1, 2, 3".to_string()), label, entry_label)
         .expect("short hwid should parse");
 
     // One byte past the limit must be a clean error, not an index-out-of-bounds panic.
     let overlong = vec!["0"; HWID_ARR_SZ + 1].join(",");
-    let err = super::dofcfg::sexpr_to_hwids_vec(&hwids_expr(overlong), label, entry_label)
+    let err = super::defcfg::sexpr_to_hwids_vec(&hwids_expr(overlong), label, entry_label)
         .expect_err("over-long hwid should be rejected");
     assert!(
         err.msg.contains("too long"),
